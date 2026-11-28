@@ -2098,3 +2098,25 @@ test('자유서술에서 부정한 횟수는 후보와 Pages 초안에 들어가
     ]);
   }
 });
+
+test('오늘도 아침에 토했고 저녁에도 했으면 같은 날 두 시점의 횟수를 별도로 묻는다', () => {
+  for (const topic of ['오늘도','오늘에도','오늘은']) {
+    const input = confirm(intake('어제부터 토했고 '+topic+
+      ' 아침에 토했어요. 저녁에도 했어요. 밥은 평소와 같아요.'));
+    const slots = intakeQuestions(input);
+    assert.deepEqual(slots.filter(slot => slot.id.startsWith('vomit-seen')).map(slot => slot.answer),
+      ['오늘 아침','오늘 저녁']);
+    const counts = remaining(input);
+    assert.deepEqual(counts.map(({period,label}) => [period,label]), [
+      ['오늘 아침','오늘 아침 몇 번 토했나요?'], ['오늘 저녁','오늘 저녁 몇 번 토했나요?'],
+    ]);
+    input.answers[counts[0].id] = '2회';
+    assert.throws(() => pages('/api/intakes',{method:'POST',body:input}), /후속 질문/);
+    input.answers[counts[1].id] = '모르겠어요';
+    const {id} = pages('/api/intakes',{method:'POST',body:input});
+    const {timeline} = readPagesDraft(id);
+    assert.deepEqual(timeline.filter(item => item.label.includes('몇 번')), [
+      {label:counts[0].label,text:'2회'}, {label:counts[1].label,text:'미확인 (모르겠어요)'},
+    ]);
+  }
+});
