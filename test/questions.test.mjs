@@ -1783,3 +1783,37 @@ test('한 입도 먹지 않았다는 식사량 답변은 원문을 유지한다'
   const {id} = pages('/api/intakes',{method:'POST',body:input});
   assert.ok(readPagesDraft(id).hpi.includes(meal.label + ' ' + reply));
 });
+
+for (const {complaint, symptom, periods, labels} of [
+  {
+    complaint:'어제부터 토했어요. 어제와 오늘 구토가 있었어요.',
+    symptom:'구토', periods:['어제','오늘'], labels:['어제 몇 번 토했나요?','오늘 몇 번 토했나요?'],
+  },
+  {
+    complaint:'어제부터 토했어요. 오늘 아침과 저녁에 구토가 있었어요.',
+    symptom:'구토', periods:['오늘 아침','오늘 저녁'], labels:['오늘 아침 몇 번 토했나요?','오늘 저녁 몇 번 토했나요?'],
+  },
+  {
+    complaint:'어제부터 토했어요. 어제 두 번 토했어요. 오늘 설사는 처음이었고 밤에도 설사를 했어요.',
+    symptom:'설사', periods:['오늘','오늘 밤'], labels:['오늘 설사가 몇 번 있었나요?','오늘 밤 설사가 몇 번 있었나요?'],
+  },
+]) {
+  test('횟수 없이 나열한 관찰을 각각 Pages에서 확인한다 · ' + complaint, () => {
+    const input = confirm(intake(complaint + ' 사료를 절반만 먹었어요.'));
+    const counts = remaining(input);
+    assert.deepEqual(counts.map(slot => slot.label), labels);
+    assert.ok(counts.every(slot => !slot.candidate));
+    for (const slot of counts) input.answers[slot.id] = '모르겠어요';
+    for (const slot of counts) {
+      const answers = {...input.answers};
+      delete answers[slot.id];
+      assert.throws(() => pages('/api/intakes',{method:'POST',body:{...input,answers}}), /후속 질문/);
+    }
+    const {id} = pages('/api/intakes',{method:'POST',body:input});
+    const {timeline} = readPagesDraft(id);
+    for (const [index, period] of periods.entries()) {
+      assert.ok(timeline.some(item => item.label === symptom+' 관찰 시점 · '+period && item.text === period));
+      assert.ok(timeline.some(item => item.label === labels[index] && item.text === '미확인 (모르겠어요)'));
+    }
+  });
+}
