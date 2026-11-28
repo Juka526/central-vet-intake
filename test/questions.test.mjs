@@ -1732,11 +1732,54 @@ test('쉼표로 이어진 구토와 설사의 축약 횟수를 같은 날짜에 
     delete answers[count.id];
     assert.throws(() => pages('/api/intakes',{method:'POST',body:{...input,answers}}), /후속 질문/);
   }
-  assert.ok(pages('/api/intakes',{method:'POST',body:input}).id);
+  const {id} = pages('/api/intakes',{method:'POST',body:input});
+  assert.deepEqual(readPagesDraft(id).timeline.filter(item => item.label.includes('몇 번')), [
+    {label:counts[0].label,text:'미확인 (모르겠어요)'},
+    {label:counts[1].label,text:'1회'},
+    {label:counts[2].label,text:'2회'},
+  ]);
 });
 
 test('구토 없이 발생한 설사에는 오늘 횟수만 묻는다', () => {
   const input = intake('어제 토했어요. 오늘은 구토 없이 설사를 했어요. 밥은 평소와 같아요.');
   const counts = intakeQuestions(input).filter(slot => slot.id.includes('-count'));
   assert.deepEqual(counts.map(({label}) => label), ['어제 몇 번 토했나요?','오늘 설사가 몇 번 있었나요?']);
+});
+
+test('증상별로 나열한 날짜와 횟수 네 건을 확인하고 한 건만 정정한다', () => {
+  const input = confirm(intake('구토는 어제 두 번 오늘 한 번, 설사는 어제 세 번 오늘 두 번 했어요. 밥은 평소와 같아요.'));
+  const counts = intakeQuestions(input).filter(slot => slot.id.includes('-count'));
+  assert.deepEqual(counts.map(({label,answer,required}) => [label,answer,required]), [
+    ['어제 몇 번 토했나요?','2회',true],
+    ['오늘 몇 번 토했나요?','1회',true],
+    ['어제 설사가 몇 번 있었나요?','3회',true],
+    ['오늘 설사가 몇 번 있었나요?','2회',true],
+  ]);
+  assert.ok(remaining(input).every(slot => slot.id.endsWith('-onset')));
+  for (const slot of remaining(input)) input.answers[slot.id] = '모르겠어요';
+  const correction = resolveQuestionAnswer('4회',false,false,counts[1]);
+  assert.deepEqual(correction,{answer:'4회',clarify:false});
+  input.answers[counts[1].id] = correction.answer;
+  for (const count of counts) {
+    const answers = {...input.answers};
+    delete answers[count.id];
+    assert.throws(() => pages('/api/intakes',{method:'POST',body:{...input,answers}}), /후속 질문/);
+  }
+  const {id} = pages('/api/intakes',{method:'POST',body:input});
+  assert.deepEqual(readPagesDraft(id).timeline.filter(item => item.label.includes('몇 번')), [
+    {label:counts[0].label,text:'2회'},
+    {label:counts[1].label,text:'4회 (보호자 정정)'},
+    {label:counts[2].label,text:'3회'},
+    {label:counts[3].label,text:'2회'},
+  ]);
+});
+
+test('한 입도 먹지 않았다는 식사량 답변은 원문을 유지한다', () => {
+  const input = confirm(intake('어제부터 두 번 토했어요.'));
+  const meal = remaining(input).find(slot => slot.id === 'meal');
+  const reply = '밥을 한 입도 먹지 않았어요.';
+  assert.deepEqual(resolveQuestionAnswer(reply,false,false,meal),{answer:reply,clarify:false});
+  input.answers.meal = reply;
+  const {id} = pages('/api/intakes',{method:'POST',body:input});
+  assert.ok(readPagesDraft(id).hpi.includes(meal.label + ' ' + reply));
 });
