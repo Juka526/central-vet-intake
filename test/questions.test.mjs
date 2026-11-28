@@ -585,8 +585,11 @@ test('접속 조사로 연결한 날짜별 횟수는 각각 확인하고 한쪽�
 test('불명확한 재진 병력은 한 번 되묻고 명시적인 없음과 미확인을 구분한다', () => {
   const input = confirm(intake(short + ' 먹는 약은 없어요. 지난 진료 이후 괜찮았어요.', {visitType:'return'}));
   const history = intakeQuestions(input).find(slot => slot.id === 'history');
-  const vague = '괜찮아요';
-  assert.deepEqual(resolveQuestionAnswer(vague,false,false,history), {answer:'',clarify:true});
+  for (const vague of ['괜찮아요','글쎄 좀 그래요']) {
+    assert.deepEqual(resolveQuestionAnswer(vague,false,false,history), {answer:'',clarify:true});
+    assert.deepEqual(resolveQuestionAnswer(vague,true,false,history), {answer:'모르겠어요',clarify:false});
+  }
+  const vague = '글쎄 좀 그래요';
   assert.match(clarification(history), /진단받은 질환의 이름/u);
   for (const answer of ['없어요','당뇨 진단을 받았어요']) {
     assert.deepEqual(resolveQuestionAnswer(answer,true,false,history), {answer,clarify:false});
@@ -2200,4 +2203,30 @@ test('증상별로 명시한 시작 시점을 확인하면 빈 횟수만 묻는�
   for (const slot of intakeQuestions(input).filter(({id}) => id.endsWith('-onset'))) {
     assert.ok(hpi.includes(slot.label + ' ' + slot.answer));
   }
+});
+
+test('새벽과 조금 전 구토 횟수는 각각 필수이고 Pages 초안에 남는다', () => {
+  const input = confirm(intake('어제부터 토했어요. 오늘 새벽에 토했고 조금 전에 또 토했어요. 사료를 절반만 먹었어요.'));
+  const counts = remaining(input);
+  assert.deepEqual(counts.map(({period,required}) => [period,required]), [['오늘 새벽',true], ['조금 전',true]]);
+  for (const slot of counts) input.answers[slot.id] = '모르겠어요';
+  for (const slot of counts) {
+    const answers = {...input.answers};
+    delete answers[slot.id];
+    assert.throws(() => pages('/api/intakes',{method:'POST',body:{...input,answers}}), /후속 질문/);
+  }
+  const {id} = pages('/api/intakes',{method:'POST',body:input});
+  const {timeline} = readPagesDraft(id);
+  for (const {period,label} of counts) {
+    assert.ok(timeline.some(item => item.label.includes('관찰 시점') && item.text === period));
+    assert.ok(timeline.some(item => item.label === label && item.text === '미확인 (모르겠어요)'));
+  }
+});
+
+test('음수 뒤에 말한 식사량을 확인하면 식사량 질문이 남지 않는다', () => {
+  const input = confirm(intake('어제부터 두 번 토했어요. 물을 많이 마시고 밥은 평소의 절반만 먹었어요.'));
+  assert.equal(input.answers.meal, '밥은 평소의 절반만 먹었어요');
+  assert.deepEqual(remaining(input), []);
+  const {id} = pages('/api/intakes',{method:'POST',body:input});
+  assert.match(readPagesDraft(id).hpi, /밥은 평소의 절반만 먹었어요/u);
 });
