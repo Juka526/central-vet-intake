@@ -2083,3 +2083,18 @@ for (const {complaint, category, symptom, expected} of [
     }
   });
 }
+
+test('자유서술에서 부정한 횟수는 후보와 Pages 초안에 들어가지 않는다', () => {
+  for (const original of ['두 번','세 번']) {
+    const input = confirm(intake('어제부터 구토했어요. 오늘 '+original+
+      ' 토했어요. 구토는 세 번이 아니라 두 번 했어요. 밥은 평소와 같아요.'));
+    const counts = intakeQuestions(input).filter(slot => slot.id.startsWith('vomit-count'));
+    assert.deepEqual(counts.map(({period,answer}) => [period,answer]), [['오늘','2회']]);
+    assert.deepEqual(remaining(input), []);
+    const {id} = pages('/api/intakes',{method:'POST',body:input});
+    const {timeline} = readPagesDraft(id);
+    assert.deepEqual(timeline.filter(item => item.label.includes('몇 번')), [
+      {label:'오늘 몇 번 토했나요?',text:'2회'},
+    ]);
+  }
+});
