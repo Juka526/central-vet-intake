@@ -2120,3 +2120,25 @@ test('오늘도 아침에 토했고 저녁에도 했으면 같은 날 두 시점
     ]);
   }
 });
+
+test('함께 시작한 구토와 설사의 오늘 횟수를 각각 확인한다', () => {
+  const input = confirm(intake('구토와 설사 모두 어제부터였어요. 오늘은 구토가 두 번이고 설사가 세 번이었어요. 밥은 평소와 같아요.'));
+  const slots = intakeQuestions(input);
+  assert.equal(input.answers['vomit-onset'], '어제');
+  assert.equal(input.answers['diarrhea-onset'], '어제');
+  const counts = slots.filter(slot => slot.id.includes('-count'));
+  assert.deepEqual(counts.map(({label,answer}) => [label,answer]), [
+    ['오늘 몇 번 토했나요?','2회'], ['오늘 설사가 몇 번 있었나요?','3회'],
+  ]);
+  assert.deepEqual(remaining(input), []);
+  for (const count of counts) {
+    const answers = {...input.answers};
+    delete answers[count.id];
+    assert.throws(() => pages('/api/intakes',{method:'POST',body:{...input,answers}}), /후속 질문/);
+  }
+  const {id} = pages('/api/intakes',{method:'POST',body:input});
+  const {timeline} = readPagesDraft(id);
+  for (const {label,answer} of counts) {
+    assert.ok(timeline.some(item => item.label === label && item.text === answer));
+  }
+});
