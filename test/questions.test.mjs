@@ -1939,3 +1939,44 @@ test('재진 복용약 질문에 식사량을 답하면 한 번 되묻고 미확
   assert.deepEqual(resolveQuestionAnswer('밥과 함께 영양제 A를 먹였어요',true,false,meds),
     {answer:'밥과 함께 영양제 A를 먹였어요',clarify:false});
 });
+
+for (const {complaint, expected} of [
+  {
+    complaint:'어제부터 토했어요. 어제 두 번 토했어요. 오늘 1회 구토와 2회 설사를 했어요.',
+    expected:[['vomit','어제','2회'],['vomit','오늘','1회'],['diarrhea','오늘','2회']],
+  },
+  {
+    complaint:'어제 처음 두 번 토했어요. 오늘 아침 한 차례, 저녁 두 차례 토했어요.',
+    expected:[['vomit','어제','2회'],['vomit','오늘 아침','1회'],['vomit','오늘 저녁','2회']],
+  },
+  {
+    complaint:'어제부터 토했어요. 어제 두 번 토했어요. 오늘 오전에 한 번가량 밤에 세 번 토했어요.',
+    expected:[['vomit','어제','2회'],['vomit','오늘 오전',''],['vomit','오늘 밤','3회']],
+  },
+  {
+    complaint:'어제부터 토했어요. 어제 두 번 토했어요. 오늘 오전에 한 차례 정도, 밤에 세 번 토했어요.',
+    expected:[['vomit','어제','2회'],['vomit','오늘 오전',''],['vomit','오늘 밤','3회']],
+  },
+  {
+    complaint:'어제부터 토했어요. 어제 두 번 토했어요. 오늘 1회 구토 및 설사를 2회 했어요.',
+    expected:[['vomit','어제','2회'],['vomit','오늘','1회'],['diarrhea','오늘','2회']],
+  },
+]) {
+  test('명시한 관찰은 횟수 후보가 없어도 각각 확인한다 · ' + complaint, () => {
+    const input = confirm(intake(complaint + ' 밥은 반만 먹었어요.'));
+    const counts = intakeQuestions(input).filter(slot => slot.id.includes('-count'));
+    assert.deepEqual(counts.map(({id,period,answer}) => [id.split('-')[0],period,answer]), expected);
+    assert.ok(counts.every(slot => slot.required));
+    for (const slot of remaining(input)) input.answers[slot.id] = '모르겠어요';
+    for (const count of counts) {
+      const answers = {...input.answers};
+      delete answers[count.id];
+      assert.throws(() => pages('/api/intakes',{method:'POST',body:{...input,answers}}), /후속 질문/);
+    }
+    const {id} = pages('/api/intakes',{method:'POST',body:input});
+    const {timeline} = readPagesDraft(id);
+    assert.deepEqual(timeline.filter(item => item.label.includes('몇 번')), counts.map(slot => ({
+      label:slot.label,text:slot.answer || '미확인 (모르겠어요)',
+    })));
+  });
+}
