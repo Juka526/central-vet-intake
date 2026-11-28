@@ -2045,3 +2045,41 @@ test('보행 부위와 가능 여부에 해당하는 답을 한 번 더 묻고 P
     assert.ok(hpi.includes(slot.label + ' 미확인 (모르겠어요)'));
   }
 });
+
+for (const {complaint, category, symptom, expected} of [
+  {
+    complaint:'어제부터 기침했어요. 어제도 오늘도 기침했어요. 사료를 절반만 먹었어요.',
+    category:'respiratory',
+    symptom:'cough',
+    expected:[['어제', undefined, '1회'], ['오늘', undefined, '2회']],
+  },
+  {
+    complaint:'어제부터 두 번 토했어요. 내원 직전에 또 토했어요. 사료를 절반만 먹었어요.',
+    category:'digestive',
+    symptom:'vomit',
+    expected:[[undefined, '2회', '2회'], ['내원 직전', undefined, '모르겠어요']],
+  },
+]) {
+  test('별도 관찰의 필수 횟수를 확인한 뒤 Pages 초안에 남긴다 · ' + complaint, () => {
+    const input = confirm(intake(complaint, {category, categories:[category]}));
+    const counts = intakeQuestions(input).filter(slot => slot.id.startsWith(symptom + '-count'));
+    assert.deepEqual(counts.map(({period,candidate,required}) => [period,candidate?.value,required]),
+      expected.map(([period,candidate]) => [period,candidate,true]));
+    const pending = expected.flatMap(([,candidate], index) => candidate ? [] : [counts[index].id]);
+    assert.deepEqual(remaining(input).map(({id}) => id), pending);
+    for (const [index,slot] of counts.entries()) input.answers[slot.id] = expected[index][2];
+    for (const slot of counts) {
+      const answers = {...input.answers};
+      delete answers[slot.id];
+      assert.throws(() => pages('/api/intakes',{method:'POST',body:{...input,answers}}), /후속 질문/);
+    }
+    const {id} = pages('/api/intakes',{method:'POST',body:input});
+    const {timeline} = readPagesDraft(id);
+    for (const [index,slot] of counts.entries()) {
+      const reply = expected[index][2];
+      assert.ok(timeline.some(({label,text}) => label === slot.label &&
+        text === (reply === '모르겠어요' ? '미확인 (모르겠어요)' : reply)));
+      if (slot.period) assert.ok(timeline.some(({label,text}) => label.includes('관찰 시점') && text === slot.period));
+    }
+  });
+}
