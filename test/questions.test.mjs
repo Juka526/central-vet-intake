@@ -1980,3 +1980,68 @@ for (const {complaint, expected} of [
     })));
   });
 }
+
+for (const {observation, answer} of [
+  {observation:'오늘 아침, 점심, 저녁에 한 번씩 토했어요.', answer:'1회'},
+  {observation:'오늘 아침, 점심, 그리고 저녁에 토했어요.', answer:'모르겠어요'},
+]) {
+  test('쉼표로 나열한 관찰마다 Pages에서 횟수 확인을 요구한다 · ' + observation, () => {
+    const input = confirm(intake('어제부터 토했어요. ' + observation + ' 밥은 반만 먹었어요.'));
+    const counts = intakeQuestions(input).filter(slot => slot.id.startsWith('vomit-count'));
+    assert.deepEqual(counts.map(({period,candidate,required}) => [period,candidate?.value,required]),
+      ['아침','점심','저녁'].map(time => ['오늘 '+time,answer === '1회' ? answer : undefined,true]));
+    for (const slot of counts) input.answers[slot.id] = answer;
+    for (const slot of counts) {
+      const answers = {...input.answers};
+      delete answers[slot.id];
+      assert.throws(() => pages('/api/intakes',{method:'POST',body:{...input,answers}}), /후속 질문/);
+    }
+    const {id} = pages('/api/intakes',{method:'POST',body:input});
+    assert.deepEqual(readPagesDraft(id).timeline.filter(item => item.label.includes('몇 번')),
+      counts.map(({label}) => ({label,text:answer === '1회' ? answer : '미확인 (모르겠어요)'})));
+  });
+}
+
+test('따로 선택하지 않은 귀 증상의 시작과 부위를 Pages에서 각각 확인한다', () => {
+  const input = confirm(intake('어제부터 두 번 토했어요. 오늘부터 귀를 계속 털어요. 밥은 반만 먹었어요.'));
+  assert.equal(input.answers['skin-onset'],'오늘');
+  assert.deepEqual(remaining(input).map(({id}) => id), ['skin-location']);
+  const location = remaining(input)[0];
+  input.answers[location.id] = resolveQuestionAnswer('오른쪽 귀',false,false,location).answer;
+  for (const key of ['skin-onset','skin-location']) {
+    const answers = {...input.answers};
+    delete answers[key];
+    assert.throws(() => pages('/api/intakes',{method:'POST',body:{...input,answers}}), /후속 질문/);
+  }
+  const {id} = pages('/api/intakes',{method:'POST',body:input});
+  const {timeline,hpi} = readPagesDraft(id);
+  assert.ok(timeline.some(item => item.label.includes('피부·귀 증상') && item.text === '오늘'));
+  assert.ok(hpi.includes(location.label + ' 오른쪽 귀'));
+});
+
+test('보행 부위와 가능 여부에 해당하는 답을 한 번 더 묻고 Pages 초안에 미확인으로 남긴다', () => {
+  const input = confirm(intake('어제부터 보행이 달라졌어요. 밥은 반만 먹었어요.',
+    {category:'mobility',categories:['mobility']}));
+  for (const [key,reply,valid,prompt] of [
+    ['limb-location','어딘가 불편해 보여요','왼쪽 뒷다리',/앞다리|뒷다리/u],
+    ['limb-walking','밥은 반만 먹었어요','절뚝거리지만 걸을 수 있어요',/걸을 수/u],
+  ]) {
+    const slot = intakeQuestions(input).find(({id}) => id === key);
+    assert.deepEqual(resolveQuestionAnswer(reply,false,false,slot), {answer:'',clarify:true});
+    assert.match(clarification(slot),prompt);
+    assert.deepEqual(resolveQuestionAnswer(valid,false,false,slot), {answer:valid,clarify:false});
+    input.answers[key] = reply;
+    const attempted = {...input,answers:{'limb-onset':'어제','limb-location':'왼쪽 뒷다리',
+      'limb-walking':'걸을 수 있어요',...input.answers}};
+    assert.throws(() => pages('/api/intakes',{method:'POST',body:attempted}), /후속 질문에 해당/);
+    input.answers[key] = resolveQuestionAnswer(reply,true,false,slot).answer;
+    assert.equal(input.answers[key],'모르겠어요');
+  }
+  input.answers['limb-onset'] = '어제';
+  const {id} = pages('/api/intakes',{method:'POST',body:input});
+  const {missing,hpi} = readPagesDraft(id);
+  for (const slot of intakeQuestions(input).filter(({id}) => /limb-(location|walking)/u.test(id))) {
+    assert.ok(missing.includes(slot.label));
+    assert.ok(hpi.includes(slot.label + ' 미확인 (모르겠어요)'));
+  }
+});
