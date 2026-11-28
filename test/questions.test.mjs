@@ -1325,13 +1325,17 @@ test('배뇨 빈도가 어떻게 달라졌는지 한 번 되묻고 모르면 Pag
   assert.deepEqual(resolveQuestionAnswer(reply,false,false,slot), {answer:'',clarify:true});
   assert.deepEqual(resolveQuestionAnswer('소변 보는 횟수가 평소랑 달라요.',false,false,slot),
     {answer:'',clarify:true});
+  assert.deepEqual(resolveQuestionAnswer('소변 양이 줄었어요.',false,false,slot),
+    {answer:'',clarify:true});
+  assert.deepEqual(resolveQuestionAnswer('소변 양이 줄었고 하루에 세 번 봤어요.',false,false,slot),
+    {answer:'소변 양이 줄었고 하루에 세 번 봤어요.',clarify:false});
   assert.match(clarification(slot), /더 자주.*덜 자주/u);
   const resolved = resolveQuestionAnswer(reply,true,false,slot);
   assert.deepEqual(resolved, {answer:'모르겠어요',clarify:false});
   for (const answer of ['더 자주 봤어요.', '하루에 세 번 봤어요.', '평소와 같아요.', '없어요.']) {
     assert.deepEqual(resolveQuestionAnswer(answer,true,false,slot), {answer,clarify:false});
   }
-  input.answers[slot.id] = reply;
+  input.answers[slot.id] = '소변 양이 줄었어요.';
   assert.throws(() => pages('/api/intakes',{method:'POST',body:input}), /후속 질문/);
   input.answers[slot.id] = resolved.answer;
   const {id} = pages('/api/intakes',{method:'POST',body:input});
@@ -1817,3 +1821,37 @@ for (const {complaint, symptom, periods, labels} of [
     }
   });
 }
+
+
+test('그저께 구토 횟수도 어제와 따로 확인해야 접수할 수 있다', () => {
+  const input = confirm(intake('어제는 한 번 토했어요. 그저께도 토했어요. 사료를 절반만 먹었어요.'));
+  input.answers['vomit-onset'] = '그저께';
+  const counts = intakeQuestions(input).filter(slot => slot.id.startsWith('vomit-count'));
+  assert.deepEqual(counts.map(({period,answer}) => [period,answer]), [['어제','1회'],['그저께','']]);
+  assert.throws(() => pages('/api/intakes',{method:'POST',body:input}), /후속 질문/);
+  input.answers[counts[1].id] = '모르겠어요';
+  const {id} = pages('/api/intakes',{method:'POST',body:input});
+  const {timeline} = readPagesDraft(id);
+  assert.ok(timeline.some(item => item.label === counts[1].label && item.text === '미확인 (모르겠어요)'));
+});
+
+test('재진 경과와 지난 진료 이후 변화가 불명확하면 각각 한 번 되묻는다', () => {
+  const input = confirm(intake(short,{visitType:'return'}));
+  for (const slot of remaining(input)) input.answers[slot.id] = '모르겠어요';
+  for (const id of ['vomit-course','followup']) {
+    const slot = intakeQuestions(input).find(item => item.id === id);
+    const reply = '달라졌어요';
+    assert.deepEqual(resolveQuestionAnswer(reply,false,false,slot), {answer:'',clarify:true});
+    assert.deepEqual(resolveQuestionAnswer(reply,true,false,slot), {answer:'모르겠어요',clarify:false});
+    assert.deepEqual(resolveQuestionAnswer('증상이 줄었어요',true,false,slot),
+      {answer:'증상이 줄었어요',clarify:false});
+    assert.throws(() => pages('/api/intakes',{method:'POST',body:{
+      ...input, answers:{...input.answers,[id]:reply},
+    }}), /후속 질문/);
+  }
+  const {id} = pages('/api/intakes',{method:'POST',body:input});
+  const {missing} = readPagesDraft(id);
+  for (const slot of intakeQuestions(input).filter(item => ['vomit-course','followup'].includes(item.id))) {
+    assert.ok(missing.includes(slot.label));
+  }
+});
