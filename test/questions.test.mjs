@@ -899,7 +899,7 @@ test('오늘도 그랬다는 말은 이전 증상의 오늘 횟수를 필수로 
     {label:'어제 몇 번 토했나요?',text:'2회'},
     {label:'오늘 몇 번 토했나요?',text:'미확인 (모르겠어요)'},
   ]);
-  for (const report of ['오늘도 그랬어요.', '오늘 세 번 더 했어요.']) {
+  for (const report of ['오늘도 그랬어요.', '오늘 세 번 더 했어요.', '오늘도요.']) {
     const ambiguous = intake('어제 구토와 설사가 있었어요. ' + report);
     assert.ok(intakeQuestions(ambiguous).every(slot => !slot.label.startsWith('오늘')), report);
   }
@@ -1895,4 +1895,47 @@ test('띄어쓰기만 다른 관찰 시각은 하나로 확인하고 상충하�
   const {id} = pages('/api/intakes',{method:'POST',body:input});
   const {timeline} = readPagesDraft(id);
   assert.deepEqual(timeline.filter(item => item.label.includes('몇 번')), [{label:counts[0].label,text:'2회'}]);
+});
+
+test('저녁에도요는 같은 날 저녁 구토 관찰을 추가하고 횟수를 직접 묻는다', () => {
+  const input = confirm(intake('오늘 아침에 한 번 토했어요. 저녁에도요. 밥은 평소와 같아요.'));
+  const counts = intakeQuestions(input).filter(slot => slot.id.startsWith('vomit-count'));
+  assert.deepEqual(counts.map(({period,answer,required}) => [period,answer,required]),
+    [['오늘 아침','1회',true],['오늘 저녁','',true]]);
+  const [,evening] = counts;
+  input.answers['vomit-onset'] = '오늘 아침';
+  assert.deepEqual(remaining(input).map(slot => slot.id), [evening.id]);
+  assert.throws(() => pages('/api/intakes',{method:'POST',body:input}), /후속 질문/);
+  input.answers[evening.id] = '모르겠어요';
+  const {id} = pages('/api/intakes',{method:'POST',body:input});
+  const {timeline,missing} = readPagesDraft(id);
+  assert.ok(timeline.some(item => item.label === '구토 관찰 시점 · 오늘 저녁' && item.text === '오늘 저녁'));
+  assert.deepEqual(timeline.filter(item => item.label.includes('몇 번')), [
+    {label:counts[0].label,text:'1회'},
+    {label:evening.label,text:'미확인 (모르겠어요)'},
+  ]);
+  assert.ok(missing.includes(evening.label));
+});
+
+test('재진 복용약 질문에 식사량을 답하면 한 번 되묻고 미확인으로 남긴다', () => {
+  const input = confirm(intake(short,{visitType:'return'}));
+  for (const slot of remaining(input)) input.answers[slot.id] = '모르겠어요';
+  const meds = intakeQuestions(input).find(slot => slot.id === 'meds');
+  const reply = '밥은 절반 먹었어요';
+  assert.equal(meds.required, true);
+  delete input.answers.meds;
+  assert.throws(() => pages('/api/intakes',{method:'POST',body:input}), /후속 질문/);
+  assert.deepEqual(resolveQuestionAnswer(reply,false,false,meds), {answer:'',clarify:true});
+  input.answers.meds = reply;
+  assert.throws(() => pages('/api/intakes',{method:'POST',body:input}), /후속 질문/);
+  const retry = resolveQuestionAnswer(reply,true,false,meds);
+  assert.deepEqual(retry, {answer:'모르겠어요',clarify:false});
+  input.answers.meds = retry.answer;
+  const {id} = pages('/api/intakes',{method:'POST',body:input});
+  const result = readPagesDraft(id);
+  assert.ok(result.hpi.includes(meds.label + ' 미확인 (모르겠어요)'));
+  assert.ok(result.missing.includes(meds.label));
+  assert.ok(!result.hpi.includes(reply));
+  assert.deepEqual(resolveQuestionAnswer('밥과 함께 영양제 A를 먹였어요',true,false,meds),
+    {answer:'밥과 함께 영양제 A를 먹였어요',clarify:false});
 });
