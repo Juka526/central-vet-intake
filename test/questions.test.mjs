@@ -1855,3 +1855,44 @@ test('재진 경과와 지난 진료 이후 변화가 불명확하면 각각 한
     assert.ok(missing.includes(slot.label));
   }
 });
+
+test('각각 한 번씩 구토가 있었으면 오전과 저녁 횟수를 따로 확인한다', () => {
+  const input = confirm(intake('어제 두 번 토했어요. 오늘 오전과 저녁에 각각 한 번씩 구토가 있었어요. 밥은 절반만 먹었어요.'));
+  input.answers['vomit-onset'] = '어제';
+  const counts = intakeQuestions(input).filter(slot => slot.id.startsWith('vomit-count'));
+  assert.deepEqual(counts.map(({period,answer}) => [period,answer]),
+    [['어제','2회'],['오늘 오전','1회'],['오늘 저녁','1회']]);
+  for (const slot of counts.slice(1)) {
+    const answers = {...input.answers};
+    delete answers[slot.id];
+    assert.throws(() => pages('/api/intakes',{method:'POST',body:{...input,answers}}), /후속 질문/);
+  }
+  input.answers[counts[1].id] = '3회';
+  assert.deepEqual(remaining(input), []);
+  const {id} = pages('/api/intakes',{method:'POST',body:input});
+  const {timeline} = readPagesDraft(id);
+  assert.deepEqual(timeline.filter(item => item.label.includes('몇 번')), [
+    {label:counts[0].label,text:'2회'},
+    {label:counts[1].label,text:'3회 (보호자 정정)'},
+    {label:counts[2].label,text:'1회'},
+  ]);
+});
+
+test('띄어쓰기만 다른 관찰 시각은 하나로 확인하고 상충하는 횟수는 직접 묻는다', () => {
+  const input = confirm(intake('오늘은 오전 8시에 한 번 토했어요. 오늘 오전8시에 두 번 토했어요. 밥은 절반만 먹었어요.'));
+  input.answers['vomit-onset'] = '오늘 오전 8시';
+  const slots = intakeQuestions(input);
+  const seen = slots.filter(slot => slot.id.startsWith('vomit-seen'));
+  assert.deepEqual(seen.map(slot => slot.answer), ['오늘 오전 8시']);
+  const counts = slots.filter(slot => slot.id.startsWith('vomit-count'));
+  assert.deepEqual(counts.map(({period,candidate,required}) => [period,candidate,required]),
+    [['오늘 오전 8시',null,true]]);
+  assert.deepEqual(remaining(input).map(slot => slot.id), [counts[0].id]);
+  assert.throws(() => pages('/api/intakes',{method:'POST',body:input}), /후속 질문/);
+  const resolved = resolveQuestionAnswer('2회',false,false,counts[0]);
+  assert.deepEqual(resolved, {answer:'2회',clarify:false});
+  input.answers[counts[0].id] = resolved.answer;
+  const {id} = pages('/api/intakes',{method:'POST',body:input});
+  const {timeline} = readPagesDraft(id);
+  assert.deepEqual(timeline.filter(item => item.label.includes('몇 번')), [{label:counts[0].label,text:'2회'}]);
+});
