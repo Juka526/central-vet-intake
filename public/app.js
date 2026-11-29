@@ -1,4 +1,4 @@
-import { PETS, CATEGORIES, RISKS, CONSENT_VERSION, SAFETY, QUESTION_VERSION, SELECTABLE_SYMPTOMS, intakeQuestions, displayAnswer, clarification, resolveQuestionAnswer, suggestedCategory, assess } from '/lib/engine.mjs';
+import { PETS, CATEGORIES, RISKS, CONSENT_VERSION, SAFETY, QUESTION_VERSION, SELECTABLE_SYMPTOMS, intakeQuestions, displayAnswer, clarification, resolveQuestionAnswer, suggestedCategory, assess, typoSuggestions } from '/lib/engine.mjs';
 const pages = document.documentElement.hasAttribute('data-static-demo');
 const cloud = pages && new URLSearchParams(location.search).get('cloud') === '1';
 let cloudToken = '', cloudScope = '', submission, cloudActionPending = false;
@@ -188,7 +188,8 @@ function symptomOptions(){
     return `<button class="chip ${active?'selected':''}" data-symptom="${item.id}" aria-pressed="${active}">${esc(item.label)}</button>`;
   }).join('')}</div>`;
 }
-function complaint(){return `<div class="section-heading"><span class="eyebrow">보호자 이야기</span><h1 tabindex="-1">${esc(pet().name)}는 어디가 불편한가요?</h1><p>해당하는 증상을 모두 선택하고, 관찰한 내용을 들려주세요.</p></div><label class="field-title" for="category">해당하는 증상</label><div class="chips">${CATEGORIES.map(c=>`<button class="chip ${form.categories.includes(c.id)?'selected':''}" data-category="${c.id}" aria-pressed="${form.categories.includes(c.id)}">${c.label}</button>`).join('')}</div>${symptomOptions()}<div class="voice-card"><div class="voice-orb ${listening?'listening':''}">${icon('mic')}</div><h3>${listening?'듣고 있어요. 편하게 말씀해 주세요.':'말로 들려주셔도 좋아요'}</h3><p>“어제 저녁부터 두 번 토했어요.<br>밥도 평소보다 적게 먹고요.”</p><button class="${listening?'danger':'primary'}" data-action="voice">${icon(listening?'check':'mic')}${listening?'음성 입력 마치기':'음성으로 이야기하기'}</button><small>${form.consents.voice?'기기 내 인식 지원 시 가능 · 최대 60초':'음성 처리 동의 후 사용 가능 · 텍스트 입력은 바로 가능'}</small><div id="voice-message" role="status" aria-live="polite"></div></div><div class="label-row"><label class="field-title" for="complaint">직접 쓰거나, 인식된 내용을 고쳐 주세요</label><button class="text-btn" data-action="sample-complaint">가상 예시 넣기</button></div><textarea id="complaint" name="complaint" rows="5" maxlength="3000" placeholder="언제부터, 어떤 증상이, 얼마나 자주 나타났나요?">${esc(form.complaint)}</textarea><div class="input-meta"><span>이름·전화번호 등 개인정보는 적지 마세요.</span><span id="char-count">${form.complaint.length}/3,000</span></div>${audioBlob?`<p class="inline-note">선택 동의한 시험 음성이 메모리에 준비되었습니다. ${demo?'이 탭에서만 사용합니다.':'제출 전까지 서버로 전송하지 않습니다.'} <button class="text-btn" data-action="discard-audio">녹음만 버리기</button></p>`:''}<div id="live-risk">${liveRisk()}</div>`;}
+function complaint(){return `<div class="section-heading"><span class="eyebrow">보호자 이야기</span><h1 tabindex="-1">${esc(pet().name)}는 어디가 불편한가요?</h1><p>해당하는 증상을 모두 선택하고, 관찰한 내용을 들려주세요.</p></div><label class="field-title" for="category">해당하는 증상</label><div class="chips">${CATEGORIES.map(c=>`<button class="chip ${form.categories.includes(c.id)?'selected':''}" data-category="${c.id}" aria-pressed="${form.categories.includes(c.id)}">${c.label}</button>`).join('')}</div>${symptomOptions()}<div class="voice-card"><div class="voice-orb ${listening?'listening':''}">${icon('mic')}</div><h3>${listening?'듣고 있어요. 편하게 말씀해 주세요.':'말로 들려주셔도 좋아요'}</h3><p>“어제 저녁부터 두 번 토했어요.<br>밥도 평소보다 적게 먹고요.”</p><button class="${listening?'danger':'primary'}" data-action="voice">${icon(listening?'check':'mic')}${listening?'음성 입력 마치기':'음성으로 이야기하기'}</button><small>${form.consents.voice?'기기 내 인식 지원 시 가능 · 최대 60초':'음성 처리 동의 후 사용 가능 · 텍스트 입력은 바로 가능'}</small><div id="voice-message" role="status" aria-live="polite"></div></div><div class="label-row"><label class="field-title" for="complaint">직접 쓰거나, 인식된 내용을 고쳐 주세요</label><button class="text-btn" data-action="sample-complaint">가상 예시 넣기</button></div><textarea id="complaint" name="complaint" rows="5" maxlength="3000" placeholder="언제부터, 어떤 증상이, 얼마나 자주 나타났나요?">${esc(form.complaint)}</textarea><div class="input-meta"><span>이름·전화번호 등 개인정보는 적지 마세요.</span><span id="char-count">${form.complaint.length}/3,000</span></div><div id="typo-hint" aria-live="polite">${typoHint()}</div>${audioBlob?`<p class="inline-note">선택 동의한 시험 음성이 메모리에 준비되었습니다. ${demo?'이 탭에서만 사용합니다.':'제출 전까지 서버로 전송하지 않습니다.'} <button class="text-btn" data-action="discard-audio">녹음만 버리기</button></p>`:''}<div id="live-risk">${liveRisk()}</div>`;}
+function typoHint(){const fixes=typoSuggestions(form.complaint);return fixes.length?`<div class="info-box"><p>오타일 수 있는 표현이 있어요. 맞는 것만 골라 고쳐 주세요.</p>${fixes.map(x=>`<button class="text-btn" data-action="fix-typo" data-from="${esc(x.from)}" data-to="${esc(x.to)}">‘${esc(x.from)}’ → ‘${esc(x.to)}’</button>`).join(' ')}</div>`:'';}
 function liveRisk(answers=form.answers){const flags=assess(form.complaint,answers,form.risks);return flags.length?`<div class="risk-banner" role="alert">${icon('alert')}<div><b>확인이 필요한 위험 징후 표현이 있어요.</b><p>${flags.map(f=>esc(f.label)).join(' · ')}</p><small>키워드 후보에는 과거·부정 표현이 포함될 수 있습니다. 현재 상태가 이와 같거나 불확실하면 병원에 즉시 연락하세요.</small><button class="text-btn" data-action="contact">병원 연락 안내 보기</button></div></div>`:'';}
 function followup() {
   const slots = intakeQuestions(form);
@@ -313,7 +314,7 @@ async function startVoice(){
 function updateLive(field){
   const id=field?.dataset.current || field?.dataset.candidate || field?.dataset.edit;
   const answers=id ? {...form.answers,[id]:field.value} : form.answers;
-  if($('#live-risk'))$('#live-risk').innerHTML=liveRisk(answers);if($('#char-count'))$('#char-count').textContent=`${form.complaint.length}/3,000`;}
+  if($('#live-risk'))$('#live-risk').innerHTML=liveRisk(answers);if($('#char-count'))$('#char-count').textContent=`${form.complaint.length}/3,000`;if($('#typo-hint'))$('#typo-hint').innerHTML=typoHint();}
 function syncReview(){
   if(!selected||!$('#review-hpi'))return;
   const working={hpi:$('#review-hpi').value,soapS:$('#review-soapS').value,note:$('#review-note').value};
@@ -516,6 +517,7 @@ $('#app').addEventListener('click',async e=>{
       $('#complaint').focus();
       toast('녹음을 버렸습니다. 입력한 글은 유지됩니다.');
     }
+    if(action==='fix-typo'){form.complaint=form.complaint.replaceAll(button.dataset.from,button.dataset.to);render();$('#complaint').focus();}
     if(action==='sample-complaint'){form.complaint='어제 저녁부터 두 번 토했어요. 오늘 아침 사료를 절반 정도 먹었고 평소보다 기운이 조금 없어요.';render();}
     if(action==='confirm-candidates'||action==='save-edits'){
       const attribute = action==='confirm-candidates' ? 'candidate' : 'edit';
