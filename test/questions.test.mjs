@@ -2320,3 +2320,52 @@ test('저장된 방문의 날짜 없는 구토 횟수 답변을 보존한다', (
   const saved = {...input, draft:{}, answers:{'vomit-onset':'어제','vomit-count':'2회',meal:input.answers.meal}};
   assert.ok(intakeQuestions(saved).some(slot => slot.id === 'vomit-count' && slot.answer === '2회'));
 });
+
+for (const {title, complaint, expected, onset} of [
+  {
+    title:'오늘 구토도 설사도 했으면 두 증상의 오늘 횟수를 각각 묻는다',
+    complaint:'어제 구토 두 번, 오늘 구토도 설사도 했어요.',
+    expected:[['vomit','어제','2회'],['vomit','오늘',''],['diarrhea','오늘','']],
+  },
+  {
+    title:'어젯밤 시작과 어젯밤·오늘 아침 구토 횟수를 각각 확인한다',
+    complaint:'어젯밤부터 토했어요. 어젯밤에 한 번, 오늘 아침에 두 번 토했어요.',
+    onset:'어젯밤',
+    expected:[['vomit','어젯밤','1회'],['vomit','오늘 아침','2회']],
+  },
+  {
+    title:'각각 두 번씩은 같은 날짜의 증상별 횟수 후보가 된다',
+    complaint:'오늘 구토와 설사를 각각 두 번씩 했어요.',
+    expected:[['vomit','오늘','2회'],['diarrhea','오늘','2회']],
+  },
+  {
+    title:'공유 관찰의 횟수는 각각이라고 명시했을 때만 배분한다',
+    complaint:'오늘 구토와 설사를 두 번 했어요.',
+    expected:[['vomit','오늘',''],['diarrhea','오늘','']],
+  },
+]) {
+  test(title, () => {
+    const symptomSelections = complaint.includes('설사') ? ['vomit','diarrhea'] : ['vomit'];
+    const input = confirm(intake(complaint + ' 사료를 절반만 먹었어요.', {symptomSelections}));
+    const counts = intakeQuestions(input).filter(slot => slot.id.includes('-count'));
+    assert.deepEqual(counts.map(({id,period,answer,required}) => [id.split('-')[0],period,answer,required]),
+      expected.map(tuple => [...tuple,true]));
+    if (onset) assert.equal(input.answers['vomit-onset'], onset);
+    assert.deepEqual(remaining(input).filter(slot => slot.id.includes('-count')),counts.filter(slot => !slot.answer));
+    for (const slot of remaining(input)) input.answers[slot.id] = '모르겠어요';
+    for (const slot of counts) {
+      const answers = {...input.answers};
+      delete answers[slot.id];
+      assert.throws(() => pages('/api/intakes',{method:'POST',body:{...input,answers}}), /후속 질문/);
+    }
+    if (onset) input.answers[counts[0].id] = '3회';
+    const {id} = pages('/api/intakes',{method:'POST',body:input});
+    const {timeline,hpi,soapS} = readPagesDraft(id);
+    for (const [index,{label,period,answer}] of counts.entries()) {
+      const value = onset && index === 0 ? '3회 (보호자 정정)' : answer || '미확인 (모르겠어요)';
+      assert.ok(timeline.some(item => item.label === label && item.text === value));
+      assert.ok(timeline.some(item => item.label.includes('관찰 시점') && item.text === period));
+      for (const draftText of [hpi,soapS]) assert.ok(draftText.includes(label + ' ' + value));
+    }
+  });
+}
