@@ -2436,3 +2436,49 @@ for (const [questionId, relevant] of [['stool','변이 묽었어요'], ['exposur
     for (const summary of [hpi,soapS]) assert.ok(summary.includes(slot.label+' 미확인 (모르겠어요)'));
   });
 }
+
+for (const observation of ['식전에는 한 번 토했고 식후에도 토했어요', '식전 한 번, 식후에도 토했어요']) {
+  test('식전·식후 구토에서 누락된 식후 횟수만 필수로 묻는다 · '+observation, () => {
+    const input = confirm(intake('어제부터 토했어요. '+observation+'. 밥은 평소와 같아요.'));
+    const counts = intakeQuestions(input).filter(slot => slot.id.startsWith('vomit-count'));
+    assert.deepEqual(counts.map(({period,answer,required}) => [period,answer,required]),
+      [['식전','1회',true],['식후','',true]]);
+    assert.equal(input.answers['vomit-onset'], '어제');
+    assert.deepEqual(remaining(input).map(slot => slot.id), [counts[1].id]);
+    assert.throws(() => pages('/api/intakes',{method:'POST',body:input}), /후속 질문/);
+    for (const answer of ['2회','모르겠어요']) {
+      input.answers[counts[1].id] = answer;
+      const {id} = pages('/api/intakes',{method:'POST',body:input});
+      const {timeline,missing} = readPagesDraft(id);
+      const expected = answer === '2회' ? answer : '미확인 (모르겠어요)';
+      assert.ok(timeline.some(({label,text}) => label === counts[0].label && text === '1회'));
+      assert.ok(timeline.some(({label,text}) => label === counts[1].label && text === expected));
+      assert.equal(missing.includes(counts[1].label), answer === '모르겠어요');
+    }
+  });
+}
+
+test('밥 먹기 전과 먹고 나서의 구토 횟수를 따로 확인하고 정정한다', () => {
+  const input = confirm(intake('어제부터 토했어요. 밥 먹기 전에 한 번, 밥 먹고 나서 두 번 토했어요. 밥은 평소와 같아요.'));
+  const counts = intakeQuestions(input).filter(slot => slot.id.startsWith('vomit-count'));
+  assert.deepEqual(counts.map(({period,answer}) => [period,answer]),
+    [['밥 먹기 전','1회'],['밥 먹고 나서','2회']]);
+  assert.deepEqual(remaining(input), []);
+  input.answers[counts[0].id] = '밥 먹기 전에 3회';
+  const {id} = pages('/api/intakes',{method:'POST',body:input});
+  const {timeline} = readPagesDraft(id);
+  for (const [index, count] of counts.entries()) {
+    assert.ok(timeline.some(({label,text}) => label === count.label &&
+      text === (index === 0 ? '밥 먹기 전에 3회 (보호자 정정)' : '2회')));
+    assert.ok(timeline.some(({label,text}) => label.includes('관찰 시점') && text === count.period));
+  }
+});
+
+test('기존에 날짜 없이 접수된 식전·식후 구토 횟수 답변을 읽을 수 있다', () => {
+  const input = intake('어제부터 토했어요. 식전에는 한 번 토했고 식후에도 토했어요. 밥은 평소와 같아요.', {
+    draft:{}, answers:{'vomit-onset':'어제','vomit-count':'1회',meal:'밥은 평소와 같아요'},
+  });
+  assert.deepEqual(intakeQuestions(input).filter(slot => slot.id.startsWith('vomit-count'))
+    .map(({id,answer}) => [id,answer]), [['vomit-count','1회']]);
+  assert.match(validateIntake({...input,draft:undefined}), /답변 형식/);
+});
