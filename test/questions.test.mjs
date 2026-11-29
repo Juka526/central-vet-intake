@@ -2548,3 +2548,26 @@ test('평소대로 먹었다는 식사량은 확인 후 다시 묻지 않는다'
   assert.deepEqual(remaining(input), []);
   assert.doesNotThrow(() => pages('/api/intakes',{method:'POST',body:input}));
 });
+
+test('경과 시간으로 구분한 구토는 시점마다 횟수를 직접 확인한다', () => {
+  for (const [episodes,first,later,reply] of [
+    ['월요일에 처음 두 번 토했어요. 이틀 뒤에도 토했어요.', '월요일', '이틀 뒤', '1회'],
+    ['어제 아침에 처음 두 번 토했어요. 3시간 후에도 토했어요.', '어제 아침', '3시간 후', '모르겠어요'],
+    ['어제 아침에 처음 두 번 토했고 세 시간 뒤에도 토했어요.', '어제 아침', '세 시간 뒤', '1회'],
+  ]) {
+    const input = confirm(intake(episodes + ' 사료를 절반만 먹었어요.'));
+    assert.equal(input.answers['vomit-onset'], first);
+    assert.deepEqual(remaining(input).map(slot => slot.label), [later + ' 몇 번 토했나요?']);
+    const [count] = remaining(input);
+    assert.throws(() => pages('/api/intakes',{method:'POST',body:input}), /후속 질문/);
+
+    input.answers[count.id] = reply;
+    const {id} = pages('/api/intakes',{method:'POST',body:input});
+    const {timeline,missing} = readPagesDraft(id);
+    assert.ok(timeline.some(({label,text}) => label === first + ' 몇 번 토했나요?' && text === '2회'));
+    const unknown = reply === '모르겠어요';
+    assert.ok(timeline.some(({label,text}) => label === count.label &&
+      text === (unknown ? '미확인 (모르겠어요)' : reply)));
+    assert.equal(missing.includes(count.label), unknown);
+  }
+});
