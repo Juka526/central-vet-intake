@@ -2482,3 +2482,38 @@ test('기존에 날짜 없이 접수된 식전·식후 구토 횟수 답변을 �
     .map(({id,answer}) => [id,answer]), [['vomit-count','1회']]);
   assert.match(validateIntake({...input,draft:undefined}), /답변 형식/);
 });
+
+for (const [observations, periods] of [
+  ['오늘 13시·15시에', ['오늘 13시','오늘 15시']],
+  ['오늘 낮이랑 저녁에도', ['오늘 낮','오늘 저녁']],
+  ['오늘 13시와 15시에', ['오늘 13시','오늘 15시']],
+]) {
+  test('나열한 구토 관찰 시점마다 횟수를 확인해야 Pages에서 접수된다 · '+observations, () => {
+    const input = confirm(intake('어제는 1번 토했어요. '+observations+' 토했어요. 밥은 반만 먹었어요.'));
+    input.answers['vomit-onset'] = '어제';
+    const counts = intakeQuestions(input).filter(slot => slot.id.startsWith('vomit-count'));
+    assert.deepEqual(counts.map(({period,answer,required}) => [period,answer,required]),
+      [['어제','1회',true], ...periods.map(period => [period,'',true])]);
+    assert.deepEqual(remaining(input).map(slot => slot.id), counts.slice(1).map(slot => slot.id));
+    for (const [count, answer] of [[counts[1],'2회'], [counts[2],'모르겠어요']]) {
+      assert.throws(() => pages('/api/intakes',{method:'POST',body:input}), /후속 질문/);
+      input.answers[count.id] = answer;
+    }
+    const {id} = pages('/api/intakes',{method:'POST',body:input});
+    const {timeline,missing} = readPagesDraft(id);
+    for (const [index, count] of counts.entries()) {
+      assert.ok(timeline.some(({label,text}) => label.includes('관찰 시점') && text === count.period));
+      assert.ok(timeline.some(({label,text}) => label === count.label &&
+        text === ['1회','2회','미확인 (모르겠어요)'][index]));
+    }
+    assert.ok(missing.includes(counts[2].label));
+  });
+}
+
+test('낮 관찰을 오늘로 저장한 기존 접수의 횟수 답변을 유지한다', () => {
+  const input = intake('어제부터 토했어요. 오늘 낮에 두 번 토했어요. 밥은 반만 먹었어요.', {
+    draft:{}, answers:{'vomit-onset':'어제','vomit-count-1350_za0':'2회',meal:'밥은 반만 먹었어요'},
+  });
+  assert.deepEqual(intakeQuestions(input).filter(slot => slot.id.startsWith('vomit-count'))
+    .map(({period,answer}) => [period,answer]), [['오늘','2회']]);
+});
