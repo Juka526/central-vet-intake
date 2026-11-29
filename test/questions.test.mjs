@@ -152,6 +152,7 @@ test('Pages 접수·조회에서 기존/새 형식과 보호자 정정을 보존
   input.answers['vomit-onset'] = '그제';
   const incomplete = {...input,risks:{}};
   assert.throws(() => pages('/api/intakes',{method:'POST',body:incomplete}), /위험 징후/);
+  assert.throws(() => pages('/api/intakes',{method:'POST',body:{...input,risks:{breathing:'unsure'}}}), /위험 징후/);
   const old = pages('/api/intakes',{method:'POST',body:fixture()});
   const receipt = pages('/api/intakes',{method:'POST',body:input});
   pages('/api/login',{method:'POST',body:{role:'vet'}});
@@ -2397,3 +2398,41 @@ test('비교 기준 날짜를 구토 경과의 관찰일로 기록하지 않는�
   assert.ok(readPagesDraft(id).timeline.some(({label,text}) =>
     label.startsWith('오늘 구토 경과') && text==='어제보다 심해졌어요'));
 });
+
+for (const observation of ['토했어요. 조금 있다가 다시 토했어요', '토했는데 조금 있다가 다시 토했어요']) {
+  test('후속 구토 관찰의 횟수 없이 Pages에서 접수할 수 없다 · '+observation, () => {
+    const input = confirm(intake('어제부터 토했어요. 오늘 한 번 '+observation+'. 밥은 평소와 같아요.'));
+    const counts = intakeQuestions(input).filter(slot => slot.id.startsWith('vomit-count'));
+    assert.deepEqual(counts.map(({period,answer,required}) => [period,answer,required]), [
+      ['오늘','1회',true], ['조금 있다가','',true],
+    ]);
+    assert.throws(() => pages('/api/intakes',{method:'POST',body:input}), /후속 질문/);
+    input.answers[counts[1].id] = '2회';
+    const {id} = pages('/api/intakes',{method:'POST',body:input});
+    const {timeline} = readPagesDraft(id);
+    for (const [index, count] of counts.entries()) {
+      assert.ok(timeline.some(({label,text}) => label === count.label && text === (index+1)+'회'));
+      assert.ok(timeline.some(({label,text}) => label.includes('관찰 시점') && text === count.period));
+    }
+  });
+}
+
+for (const [questionId, relevant] of [['stool','변이 묽었어요'], ['exposure','사료를 바꾸지 않았어요']]) {
+  test(questionId + ' 질문에 무관한 답은 한 번 더 묻고 Pages 초안에 미확인으로 남긴다', () => {
+    const input = confirm(intake(short));
+    const slot = intakeQuestions(input).find(item => item.id === questionId);
+    const unrelated = '날씨가 추워요';
+    assert.deepEqual(resolveQuestionAnswer(unrelated,false,false,slot),{answer:'',clarify:true});
+    assert.deepEqual(resolveQuestionAnswer(relevant,true,false,slot),{answer:relevant,clarify:false});
+    assert.deepEqual(resolveQuestionAnswer('없어요',false,false,slot),{answer:'없어요',clarify:false});
+    const resolved = resolveQuestionAnswer(unrelated,true,false,slot);
+    assert.deepEqual(resolved,{answer:'모르겠어요',clarify:false});
+    input.answers[questionId] = unrelated;
+    assert.throws(() => pages('/api/intakes',{method:'POST',body:input}), /후속 질문/);
+    input.answers[questionId] = resolved.answer;
+    const {id} = pages('/api/intakes',{method:'POST',body:input});
+    const {hpi,soapS,missing} = readPagesDraft(id);
+    assert.ok(missing.includes(slot.label));
+    for (const summary of [hpi,soapS]) assert.ok(summary.includes(slot.label+' 미확인 (모르겠어요)'));
+  });
+}

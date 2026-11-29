@@ -9,7 +9,7 @@ const $=s=>document.querySelector(s);
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const icons={paw:'<circle cx="8" cy="7" r="2"/><circle cx="16" cy="7" r="2"/><circle cx="4.5" cy="12" r="1.6"/><circle cx="19.5" cy="12" r="1.6"/><path d="M7 18c0-6 10-6 10 0 0 4-3 1-5 1s-5 3-5-1Z"/>',mic:'<rect x="9" y="3" width="6" height="12" rx="3"/><path d="M5 10v2a7 7 0 0 0 14 0v-2M12 19v3M8 22h8"/>',check:'<path d="m5 12 4 4L19 6"/>',shield:'<path d="m12 3 8 3v6c0 5-8 9-8 9s-8-4-8-9V6l8-3Z"/><path d="m8 12 3 3 5-6"/>',file:'<path d="M14 3H5v18h14V8l-5-5Z M14 3v6h5M8 13h8M8 17h6"/>',clock:'<circle cx="12" cy="12" r="9"/><path d="M12 6v6l4 2"/>',alert:'<path d="m12 3 10 18H2L12 3Z M12 9v5M12 17v1"/>',copy:'<rect x="8" y="8" width="12" height="13" rx="2"/><path d="M16 8V3H3v13h5"/>',heart:'<path d="M20 5c-3-3-6-1-8 1-2-2-5-4-8-1-4 5 3 11 8 15 5-4 12-10 8-15Z"/>',home:'<path d="m3 11 9-8 9 8M5 10v11h14V10M9 21v-7h6v7"/>',logout:'<path d="M10 4H4v16h6M10 12h11m-4-4 4 4-4 4"/>'};
 const icon=(name,cls='')=>`<svg class="icon ${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${icons[name]||icons.file}</svg>`;
-const blank=()=>({petId:PETS[0].id,visitType:'first',category:'digestive',categories:[],questionVersion:QUESTION_VERSION,corrections:[],symptomSelections:[],complaint:'',answers:{},risks:{},riskPresence:'',consents:{privacy:false,voice:false,retainAudio:false,version:CONSENT_VERSION},synthetic:false});
+const blank=()=>({petId:PETS[0].id,visitType:'first',category:'digestive',categories:[],questionVersion:QUESTION_VERSION,corrections:[],symptomSelections:[],complaint:'',answers:{},risks:{},consents:{privacy:false,voice:false,retainAudio:false,version:CONSENT_VERSION},synthetic:false});
 let session,view='guardian',step=0,form=blank(),receipt=null,items=[],selected=null,filter='all',query='',auditOpen=false,activeRecordTab='hpi',busy=false;
 let guardianChat = null;
 let playbackURL=null, playbackTimer;
@@ -226,16 +226,11 @@ function followup() {
     <button class="text-btn" data-action="sample-answers">가상 답변 채우기</button><div id="live-risk">${liveRisk()}</div>`;
 }
 function confirmation(){
-  const hasSigns = form.riskPresence === 'yes';
-  return `<div class="section-heading"><span class="eyebrow">마지막 확인</span><h1 tabindex="-1" id="risk-question">다음과 같은 위험 징후가 있나요?</h1><p>확실하지 않은 징후가 있으면 ‘예’를 선택해 주세요.</p></div>
+  return `<div class="section-heading"><span class="eyebrow">마지막 확인</span><h1 tabindex="-1" id="risk-question">다음과 같은 위험 징후가 있나요?</h1><p>위험 징후를 항목별로 확인해 주세요.</p></div>
   ${contact()}
-  <ul id="risk-summary" ${hasSigns?'hidden':''}>${RISKS.map(r=>`<li>${esc(r.label)}</li>`).join('')}</ul>
-  <div class="risk-options" role="radiogroup" aria-labelledby="risk-question">${[['yes','예'],['no','아니요']].map(([value,label])=>
-    `<label class="risk-option ${form.riskPresence===value?'chosen':''}"><input type="radio" name="risk-presence" value="${value}" ${form.riskPresence===value?'checked':''}>${label}</label>`).join('')}</div>
-  <div class="risk-list" id="risk-details" ${hasSigns?'':'hidden'}>
-    <p>해당하거나 확실하지 않은 징후만 선택해 주세요.</p>
-    ${RISKS.map(r=>`<fieldset><legend>${esc(r.label)}</legend><div class="risk-options">${[['yes','있어요'],['unsure','확실하지 않아요']].map(([value,label])=>
-      `<label class="risk-option ${form.risks[r.id]===value?'chosen '+value:''}"><input type="checkbox" name="risk-${r.id}" value="${value}" ${form.risks[r.id]===value?'checked':''}>${label}</label>`).join('')}</div></fieldset>`).join('')}
+  <div class="risk-list" id="risk-details">
+    ${RISKS.map(r=>`<fieldset><legend>${esc(r.label)}</legend><div class="risk-options">${[['yes','있어요'],['no','없어요'],['unsure','확실하지 않아요']].map(([value,label])=>
+      `<label class="risk-option ${form.risks[r.id]===value?'chosen '+value:''}"><input type="radio" name="risk-${r.id}" value="${value}" ${form.risks[r.id]===value?'checked':''}>${label}</label>`).join('')}</div></fieldset>`).join('')}
   </div><div id="live-risk">${liveRisk()}</div><details class="review-details"><summary>제출할 문진 내용 확인</summary><dl><dt>환자 · 방문</dt><dd>${esc(pet().name)} · ${form.visitType==='return'?'재진':'초진'} · 가상 정보</dd><dt>주호소</dt><dd>${esc(form.complaint)}</dd>${intakeQuestions(form).map(q=>`<dt>${esc(q.label)}</dt><dd>${esc(displayAnswer(q))}</dd>`).join('')}</dl><p>음성 원본 보관: ${form.consents.retainAudio?'선택 동의 · 녹음이 있는 경우 제출 후 최대 1시간':'동의 안 함 · 원본 녹음 없음'}</p></details><label class="checkbox final-check"><input type="checkbox" id="final-confirm"><span>입력 내용을 확인했습니다. 이 문진은 응급 연락이나 진료를 대체하지 않음을 이해합니다.</span></label>`;}
 function receiptView(){return `<main class="receipt-wrap"><section class="receipt card"><span class="success-orb">${icon('check')}</span><span class="eyebrow">문진 제출 완료</span><h1 tabindex="-1">${esc(pet().name)}의 이야기를 전달했어요.</h1><p>수의사가 원문과 문진 초안을 검토합니다.<br>${cloud?'접수 당시에는 <b>검토 대기</b> 상태입니다. 검토 결과는 의료진 공간에서 확인할 수 있습니다.':'지금은 <b>검토 대기</b> 상태입니다. 자동 승인되지 않습니다.'}</p><div class="receipt-id">접수 번호 <b>${esc(receipt.id.slice(0,8).toUpperCase())}</b><small>가상 정보 · ${date(receipt.expiresAt)}까지 보관${cloud?'':demo?' (새로고침·탭 닫기 시 삭제)':' (서버 종료 시 즉시 소멸)'}</small></div>${receipt.flags.length?contact():`<div class="info-box">위험 징후가 체크되지 않았어도 응급 상태가 배제된 것은 아닙니다.<br>상태가 나빠지거나 걱정되면 즉시 병원에 연락해 주세요.</div>`}<div class="button-row"><button class="primary" data-action="new">새 문진 시작 · 화면 비우기</button><button class="secondary" data-action="staff">의료진 검토 시험</button></div><div class="receipt-controls">${chatButton(receipt.id,'접수 담당자와 대화')}<button class="text-btn" data-action="delete-own">제출 자료 삭제</button>${receipt.audioExpiresAt?`<button class="text-btn" data-action="delete-own-audio">${receipt.audioDeletionPending?'음성 삭제 다시 시도':'음성 원본만 삭제'}</button>`:''}</div><p class="muted small">${esc(SAFETY)}</p></section></main>`;}
 function showSubmissionConflict() {
@@ -396,13 +391,10 @@ async function next(){
     }
   }
   if(step===3){
-    if(!form.riskPresence){
-      $('input[name="risk-presence"]').focus();
-      throw new Error('위험 징후가 있는지 선택해 주세요.');
-    }
-    if(form.riskPresence === 'yes' && !Object.keys(form.risks).length){
-      $('#risk-details input').focus();
-      throw new Error('해당하거나 확실하지 않은 위험 징후를 하나 이상 선택해 주세요.');
+    const unansweredRisk = RISKS.find(({id}) => !form.risks[id]);
+    if(unansweredRisk){
+      $(`input[name="risk-${unansweredRisk.id}"]`).focus();
+      throw new Error('위험 징후 항목을 모두 확인해 주세요.');
     }
     if(!$('#final-confirm').checked){
       $('#final-confirm').focus();
@@ -410,8 +402,7 @@ async function next(){
     }
     busy=true;
     try {
-      const {reviewedSource,clarifying,optionalQuestion,skippedCandidates,riskPresence,...payload}=structuredClone(form);
-      payload.risks=Object.fromEntries(RISKS.map(({id})=>[id,riskPresence==='yes' ? form.risks[id] ?? 'no' : 'no']));
+      const {reviewedSource,clarifying,optionalQuestion,skippedCandidates,...payload}=structuredClone(form);
       payload.finalConfirm=true;
       if(form.consents.retainAudio&&audioBlob){
         const bytes=new Uint8Array(await audioBlob.arrayBuffer());
@@ -437,25 +428,10 @@ async function next(){
 }
 $('#app').addEventListener('input',e=>{const t=e.target;if(['review-hpi','review-soapS','review-note'].includes(t.id))syncReview();if(t.name==='complaint'){form.complaint=t.value;updateLive();}if(t.dataset.current || t.dataset.candidate || t.dataset.edit)updateLive(t);if(t.id==='search'){query=t.value;$('#table-container').innerHTML=table();}});
 $('#app').addEventListener('change',async e=>{const t=e.target;if(['petId','visitType'].includes(t.name)){form[t.name]=t.value;render();}if(t.name==='synthetic')form.synthetic=t.checked;if(['privacy','voice','retainAudio'].includes(t.name)){form.consents[t.name]=t.checked;if(!form.consents.voice){form.consents.retainAudio=false;await stopVoice();audioBlob=null;}if(t.name==='retainAudio'&&!t.checked){await stopVoice();audioBlob=null;}render();$(`input[name="${t.name}"]`)?.focus();}
-  if(t.name==='risk-presence'){
-    form.riskPresence=t.value;
-    form.risks={};
-    $('#risk-summary').hidden=t.value==='yes';
-    $('#risk-details').hidden=t.value==='no';
-    for(const input of document.querySelectorAll('input[name="risk-presence"]')){
-      input.closest('label').classList.toggle('chosen',input.checked);
-    }
-    for(const input of $('#risk-details').querySelectorAll('input')){
-      input.checked=false;
-      input.closest('label').className='risk-option';
-    }
-    updateLive();
-  } else if(t.name.startsWith('risk-')){
+  if(t.name.startsWith('risk-') && t.checked){
     const id=t.name.slice(5);
-    if(t.checked) form.risks[id]=t.value;
-    else delete form.risks[id];
+    form.risks[id]=t.value;
     for(const input of t.closest('fieldset').querySelectorAll('input')){
-      input.checked=form.risks[id]===input.value;
       input.closest('label').className=`risk-option${input.checked?' chosen '+input.value:''}`;
     }
     updateLive();
