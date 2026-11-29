@@ -143,7 +143,7 @@ async function verifyCloud(browser, worker, editAfterLoss = false) {
   await action('next');
   await action('sample-answers');
   await action('next');
-  for (const label of await page.locator('#risk-details label:has(input[value="no"])').all()) await label.click();
+  await choose('input[name="risk-presence"][value="no"]');
   await choose('#final-confirm');
   await action('next');
   await page.getByText(editAfterLoss ? /클라우드 응답을 확인할 수 없습니다/ : '합성 저장 응답 유실').waitFor();
@@ -270,26 +270,37 @@ async function run() {
       await action('next');
     }
     async function submit(risks = {}) {
+      const presence = value => `input[name="risk-presence"][value="${value}"]`;
       const detail = (id,value) => `input[name="risk-${id}"][value="${value}"]`;
       const signs = page.locator('#risk-details');
       const review = page.locator('.review-details');
       const reviewWasOpen = await review.evaluate(el => el.open);
-      const ids = ['breathing', 'collapse', 'bleeding', 'toxin', 'urine', 'abdomen', 'heat', 'birth'];
-      assert.deepEqual(await signs.locator('input[value="yes"]').evaluateAll(items => items.map(el => el.name)),
-        ids.map(id => `risk-${id}`));
+      assert.equal(await signs.isVisible(), false);
+      const names = await signs.locator('input[value="yes"]').evaluateAll(items => items.map(el => el.name));
+      assert.deepEqual(names, ['breathing', 'collapse', 'bleeding', 'toxin', 'urine', 'abdomen', 'heat', 'birth'].map(id => `risk-${id}`));
       await action('next');
-      assert.equal(await page.locator(':focus').getAttribute('name'), 'risk-breathing');
+      assert.equal(await page.locator(':focus').getAttribute('name'), 'risk-presence');
       if (Object.keys(risks).length) {
-        await choose(detail('breathing','yes'));
-        await choose(detail('breathing','unsure'));
-        assert.equal(await page.locator(detail('breathing','yes')).isChecked(), false);
-        await choose('#final-confirm');
+        await choose(presence('yes'));
+        assert.equal(await signs.isVisible(), true);
+        assert.equal(await page.locator('#risk-remaining-confirm').isVisible(), true);
         await action('next');
-        assert.equal(await page.locator(':focus').getAttribute('name'), 'risk-collapse');
-        assert.equal(await page.locator('.receipt').count(), 0);
+        assert.equal(await page.locator(':focus').getAttribute('name'), 'risk-breathing');
+        await choose(detail('breathing','yes'));
         await choose('#final-confirm');
+        await choose(detail('breathing','unsure'));
+        assert.equal(await page.locator('#final-confirm').isChecked(), false);
+        assert.equal(await page.locator(detail('breathing','yes')).isChecked(), false);
+        await choose(presence('no'));
+        assert.equal(await signs.isVisible(), false);
+        assert.equal(await page.locator('#risk-remaining-confirm').isVisible(), false);
+        await choose(presence('yes'));
+        assert.equal(await page.locator(detail('breathing','unsure')).isChecked(), false);
+        for (const [id,value] of Object.entries(risks)) await choose(detail(id,value));
+      } else {
+        await choose(presence('no'));
+        assert.equal(await signs.isVisible(), false);
       }
-      for (const id of ids) await choose(detail(id,risks[id] ?? 'no'));
       assert.equal(await review.evaluate(el => el.open), reviewWasOpen);
       await action('next');
       assert.equal(await page.locator(':focus').getAttribute('id'), 'final-confirm');
