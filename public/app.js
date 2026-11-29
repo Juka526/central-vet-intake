@@ -517,7 +517,7 @@ $('#app').addEventListener('click',async e=>{
       $('#complaint').focus();
       toast('녹음을 버렸습니다. 입력한 글은 유지됩니다.');
     }
-    if(action==='fix-typo'){form.complaint=form.complaint.replaceAll(button.dataset.from,button.dataset.to);render();$('#complaint').focus();}
+    if(action==='fix-typo'){form.complaint=form.complaint.replace(/[^\s.,!?。！？]+/gu,word=>word===button.dataset.from?button.dataset.to:word);render();$('#complaint').focus();}
     if(action==='sample-complaint'){form.complaint='어제 저녁부터 두 번 토했어요. 오늘 아침 사료를 절반 정도 먹었고 평소보다 기운이 조금 없어요.';render();}
     if(action==='confirm-candidates'||action==='save-edits'){
       const attribute = action==='confirm-candidates' ? 'candidate' : 'edit';

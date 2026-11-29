@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { QUESTION_VERSION, SUMMARY_FORMAT, draft, intakeQuestions, typoSuggestions, validateIntake } from '../lib/engine.mjs';
+import { QUESTION_VERSION, SUMMARY_FORMAT, draft, intakeQuestions, resolveQuestionAnswer, typoSuggestions, validateIntake } from '../lib/engine.mjs';
 import { request as pages } from '../pages/demo.mjs';
 import { fixture } from './fixture.mjs';
 import { leoCases } from './leo-cases.mjs';
@@ -103,4 +103,77 @@ test('오타는 후보로만 제안하고 숫자·부정어는 바꾸지 않는�
     {from:'어재부터',to:'어제부터'}, {from:'토햇어요',to:'토했어요'}, {from:'설싸도',to:'설사도'}, {from:'햇어요',to:'했어요'},
   ]);
   assert.deepEqual(typoSuggestions('안 토했어요. 두 번 토했고 3회 설사했어요.'), []);
+});
+
+// Counterexamples from the independent review of #26.
+function withAnswers(complaint, answers, overrides) {
+  const input = intake(complaint, overrides);
+  for (const slot of intakeQuestions(input)) {
+    if (answers[slot.id] !== undefined) input.answers[slot.id] = answers[slot.id];
+    else if (slot.candidate) input.answers[slot.id] = slot.candidate.value;
+  }
+  return input;
+}
+
+test('횟수 외의 내용이 붙은 횟수 답변은 숫자로 줄이지 않고 인용한다', () => {
+  for (const answer of ['세 번 토하려다 안 했어요', '두 번 토했는데 지금은 안 해요', '두 번 토하고 쓰러졌어요',
+    '세 번 토했는데 마지막엔 피가 나왔어요', '오늘 두 번 토했어요', '두 번 더 토했어요']) {
+    const input = withAnswers('어제부터 토했어요. 밥은 절반 먹었어요.', {'vomit-onset':'어제','vomit-count':answer});
+    assert.equal(validateIntake(input), null, answer);
+    assert.match(summaryOf(draft(input).hpi), new RegExp('구토 횟수는 “' + answer + '”\\.', 'u'), answer);
+  }
+  for (const [answer, value] of [['세 번이요','3회'],['2번','2회'],['두 번 토했어요','2회'],['0','0회'],['없어요','0회']]) {
+    const input = withAnswers('어제부터 토했어요. 밥은 절반 먹었어요.', {'vomit-onset':'어제','vomit-count':answer});
+    assert.match(summaryOf(draft(input).hpi), new RegExp('구토 횟수는 ' + value + '\\.', 'u'), answer);
+  }
+});
+
+test('관찰일을 정정한 횟수에는 보호자 정정을 표시한다', () => {
+  const input = withAnswers('어제 두 번 토했어요. 오늘 한 번 토했어요. 사료를 절반만 먹었어요.', {'vomit-onset':'그저께'});
+  const seen = intakeQuestions(input).find(slot => slot.id.startsWith('vomit-seen-') && slot.candidate.value === '어제');
+  input.answers[seen.id] = '그저께';
+  assert.equal(validateIntake(input), null);
+  assert.match(summaryOf(draft(input).hpi), /구토 횟수는 그저께 2회 \(보호자 정정\), 오늘 1회\./u);
+});
+
+test('평소와 비교하는 질문의 없어요는 인용하고 존재 질문만 없음으로 쓴다', () => {
+  const input = withAnswers('어제부터 두 번 토했어요.', {meal:'없어요', activity:'없어요', 'vomit-appearance':'없어요',
+    'vomit-blood':'없어요', meds:'없어요'});
+  const summary = summaryOf(draft(input).hpi);
+  for (const text of ['식사량은 “없어요”라고 보고함.', '활력은 “없어요”라고 보고함.', '구토 내용물은 “없어요”라고 보고함.',
+    '구토에 혈액 없음.', '현재 복용약·영양제 없음.']) assert.ok(summary.includes(text), text);
+});
+
+test('긴 답변은 요약에서 문진 응답을 가리켜 수정 없이 승인할 수 있다', () => {
+  const rep = text => Array(200).fill(text).join(' ').slice(0, 1190);
+  const fill = {meal:rep('사료를 평소의 절반만 먹었어요.'), history:rep('2년 전에 췌장염 진단을 받았어요.'),
+    followup:rep('지난 진료 이후 사흘 정도 괜찮았어요.'), meds:rep('심장약을 하루 두 번 먹고 있어요.'),
+    water:rep('물은 평소보다 많이 마셨어요.'), activity:rep('평소보다 기운이 없어요.'),
+    'vomit-course':rep('점점 줄었어요.'), 'vomit-appearance':rep('노란 물이었어요.')};
+  const input = intake('어제 저녁부터 두 번 토했어요. 사료를 절반만 먹었어요. ' + '그리고 '.repeat(700), {visitType:'return'});
+  for (const slot of intakeQuestions(input)) {
+    const value = fill[slot.id];
+    if (value && !resolveQuestionAnswer(value, false, false, slot).clarify) input.answers[slot.id] = value;
+    else if (slot.candidate) input.answers[slot.id] = slot.candidate.value;
+    else if (slot.required) input.answers[slot.id] = '모르겠어요';
+  }
+  assert.equal(validateIntake(input), null);
+  assert.match(summaryOf(draft(input).hpi), /식사량은 문진 응답 참조(?: \(보호자 정정\))?\./u);
+  const {id} = pages('/api/intakes',{method:'POST',body:input});
+  pages('/api/login',{method:'POST',body:{role:'vet'}});
+  try {
+    const record = pages('/api/intakes/'+id);
+    pages('/api/intakes/'+id+'/review',{method:'POST',body:{version:record.version,status:'approved',
+      hpi:record.draft.hpi,soapS:record.draft.soapS,note:'',confirmed:true,riskAcknowledged:true}});
+  } finally {
+    pages('/api/logout');
+  }
+});
+
+test('인용 안의 따옴표와 줄바꿈을 정리하고 방금은 부터 없이 쓴다', () => {
+  const input = withAnswers('방금 두 번 토했어요.', {'vomit-onset':'방금', meal:'밥은 “절반”\n먹었어요'});
+  assert.equal(validateIntake(input), null);
+  const summary = summaryOf(draft(input).hpi);
+  assert.ok(summary.includes('구토는 방금 시작됨.'), summary);
+  assert.ok(summary.includes('식사량은 “밥은 ‘절반’ 먹었어요”라고 보고함.'), summary);
 });
