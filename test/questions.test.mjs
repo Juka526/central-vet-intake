@@ -2369,3 +2369,31 @@ for (const {title, complaint, expected, onset} of [
     }
   });
 }
+
+test('숫자 날짜와 다음날의 구토 횟수를 이전 관찰과 따로 확인한다', () => {
+  for (const period of ['11/29','그 다음날']) {
+    const input = confirm(intake('어제 두 번 토했어요. '+period+'에도 토했어요. 밥은 평소와 같아요.'));
+    const counts = intakeQuestions(input).filter(slot => slot.id.startsWith('vomit-count'));
+    assert.deepEqual(counts.map(({period,answer,required}) => [period,answer,required]),
+      [['어제','2회',true],[period,'',true]]);
+    input.answers['vomit-onset'] = '어제';
+    assert.throws(() => pages('/api/intakes',{method:'POST',body:input}), /후속 질문/);
+    input.answers[counts[1].id] = '모르겠어요';
+    const {id} = pages('/api/intakes',{method:'POST',body:input});
+    assert.ok(readPagesDraft(id).timeline.some(({label,text}) => label===counts[1].label && text.startsWith('미확인')));
+  }
+});
+
+test('비교 기준 날짜를 구토 경과의 관찰일로 기록하지 않는다', () => {
+  const input = confirm(intake('어제부터 구토했어요. 오늘 두 번 토했는데 어제보다 심해졌어요. 밥은 평소와 같아요.', {visitType:'return'}));
+  const slots = intakeQuestions(input);
+  assert.equal(input.answers['vomit-onset'], '어제');
+  assert.deepEqual(slots.filter(slot => /vomit-(count|course)/.test(slot.id)).map(({label,answer}) => [label,answer]), [
+    ['오늘 몇 번 토했나요?','2회'],
+    ['오늘 구토 경과는 어떻게 달라졌나요?','어제보다 심해졌어요'],
+  ]);
+  for (const slot of remaining(input)) input.answers[slot.id] = '모르겠어요';
+  const {id} = pages('/api/intakes',{method:'POST',body:input});
+  assert.ok(readPagesDraft(id).timeline.some(({label,text}) =>
+    label.startsWith('오늘 구토 경과') && text==='어제보다 심해졌어요'));
+});
