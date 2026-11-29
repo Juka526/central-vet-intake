@@ -2230,3 +2230,34 @@ test('음수 뒤에 말한 식사량을 확인하면 식사량 질문이 남지 
   const {id} = pages('/api/intakes',{method:'POST',body:input});
   assert.match(readPagesDraft(id).hpi, /밥은 평소의 절반만 먹었어요/u);
 });
+
+test('식사 직후로 표현한 관찰도 같은 날의 다른 횟수와 함께 남는다', () => {
+  for (const lunch of ['점심 먹고','점심을 먹고']) {
+    const input = confirm(intake('어제부터 토했어요. 오늘 아침에 한 번, '+lunch+
+      ' 두 번, 저녁에 세 번 토했어요. 밥은 절반 먹었어요.'));
+    const counts = intakeQuestions(input).filter(slot => slot.id.startsWith('vomit-count'));
+    assert.deepEqual(counts.map(({period,answer,required}) => [period,answer,required]), [
+      ['오늘 아침','1회',true],['오늘 '+lunch,'2회',true],['오늘 저녁','3회',true],
+    ]);
+    const answers = {...input.answers};
+    delete answers[counts[1].id];
+    assert.throws(() => pages('/api/intakes',{method:'POST',body:{...input,answers}}), /후속 질문/);
+    const {id} = pages('/api/intakes',{method:'POST',body:input});
+    assert.ok(readPagesDraft(id).timeline.some(({label,text}) => label === counts[1].label && text === '2회'));
+  }
+});
+
+test('같기도 하고 다르기도 하다는 활력 답변은 한 번 되묻고 미확인으로 남긴다', () => {
+  const input = confirm(intake(short));
+  const activity = intakeQuestions(input).find(slot => slot.id === 'activity');
+  const reply = '평소 같기도 하고 다르기도 해요';
+  assert.deepEqual(resolveQuestionAnswer(reply,false,false,activity), {answer:'',clarify:true});
+  assert.deepEqual(resolveQuestionAnswer(reply,true,false,activity), {answer:'모르겠어요',clarify:false});
+  const clear = '아침에는 평소와 같고 오후에는 덜 움직였어요';
+  assert.deepEqual(resolveQuestionAnswer(clear,false,false,activity), {answer:clear,clarify:false});
+  input.answers.activity = reply;
+  assert.throws(() => pages('/api/intakes',{method:'POST',body:input}), /후속 질문/);
+  input.answers.activity = '모르겠어요';
+  const {id} = pages('/api/intakes',{method:'POST',body:input});
+  assert.ok(readPagesDraft(id).missing.includes(activity.label));
+});
