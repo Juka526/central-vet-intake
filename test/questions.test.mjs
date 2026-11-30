@@ -2571,3 +2571,50 @@ test('경과 시간으로 구분한 구토는 시점마다 횟수를 직접 확�
     assert.equal(missing.includes(count.label), unknown);
   }
 });
+
+test('날짜별 구토 횟수를 이어 말해도 오늘 횟수를 확인해야 접수된다', () => {
+  const input = confirm(intake('구토는 어제 두 번, 오늘 한 번이었고 설사는 오늘 세 번이에요. 밥은 평소대로 먹었어요.'));
+  const counts = intakeQuestions(input).filter(slot => /-count/u.test(slot.id));
+  assert.deepEqual(counts.map(({id,period,answer,required}) => [id.split('-')[0],period,answer,required]), [
+    ['vomit','어제','2회',true], ['vomit','오늘','1회',true], ['diarrhea','오늘','3회',true],
+  ]);
+  for (const slot of remaining(input)) input.answers[slot.id] = '모르겠어요';
+  delete input.answers[counts[1].id];
+  assert.throws(() => pages('/api/intakes',{method:'POST',body:input}), /후속 질문/);
+
+  input.answers[counts[1].id] = '1회';
+  input.answers[counts[0].id] = '5회';
+  const {id} = pages('/api/intakes',{method:'POST',body:input});
+  const {timeline,missing} = readPagesDraft(id);
+  for (const [index,count] of counts.entries()) {
+    assert.ok(timeline.some(({label,text}) => label === count.label &&
+      text === ['5회 (보호자 정정)','1회','3회'][index]));
+    assert.ok(!missing.includes(count.label));
+  }
+});
+
+test('날짜가 증상 앞에 오는 명시적 시작 표현을 확인하면 다시 묻지 않는다', () => {
+  const input = confirm(intake('어제 구토를 시작했어요. 오늘 두 번 토했어요. 밥은 평소대로 먹었어요.'));
+  assert.equal(input.answers['vomit-onset'], '어제');
+  assert.deepEqual(remaining(input), []);
+  assert.deepEqual(intakeQuestions(input).filter(slot => slot.id.startsWith('vomit-count'))
+    .map(({period,answer}) => [period,answer]), [['오늘','2회']]);
+  const {id} = pages('/api/intakes',{method:'POST',body:input});
+  assert.ok(readPagesDraft(id).timeline.some(({label,text}) => label.startsWith('처음') && text === '어제'));
+
+  const saved = {...input,draft:{},answers:{...input.answers,'vomit-count-131w_13j0':'모르겠어요'}};
+  assert.ok(intakeQuestions(saved).some(slot => slot.period === '어제' && slot.status === 'unknown'));
+  assert.match(validateIntake({...saved,draft:undefined}), /답변 형식/);
+});
+
+test('지금 더 심한 경과와 평소와 같은 활력을 확인해 Pages 초안에 반영한다', () => {
+  const input = confirm(intake('어제부터 두 번 토했어요. 지금은 더 심해요. 밥은 평소대로 먹었어요. 활력은 평소와 같아요.'));
+  assert.equal(input.answers['vomit-course'], '지금은 더 심해요');
+  assert.equal(input.answers.activity, '활력은 평소와 같아요');
+  const {id} = pages('/api/intakes',{method:'POST',body:input});
+  const {timeline,hpi,soapS,missing} = readPagesDraft(id);
+  assert.ok(timeline.some(({label,text}) => label.includes('구토 경과') && text === input.answers['vomit-course']));
+  const activity = intakeQuestions(input).find(slot => slot.id === 'activity');
+  assert.ok(!missing.includes(activity.label));
+  for (const summary of [hpi,soapS]) assert.ok(summary.includes(activity.label+' '+activity.answer));
+});
