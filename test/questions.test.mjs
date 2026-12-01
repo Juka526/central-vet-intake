@@ -3331,3 +3331,43 @@ test('불명확한 재진 복용약 답변은 한 번 되묻고 미확인으로 
   const {id} = pages('/api/intakes',{method:'POST',body:input});
   assert.ok(readPagesDraft(id).missing.includes(slot.label));
 });
+
+test('이어 말한 구토와 다른 증상의 횟수 질문을 따로 확인한다', () => {
+  for (const reply of ['오늘도 그랬고 설사도 했어요', '오늘도 했고 설사도 했어요']) {
+    const input = confirm(intake('어제 처음 두 번 토했어요. '+reply+'. 밥은 평소처럼 먹었어요.'));
+    const counts = intakeQuestions(input).filter(slot => slot.id.startsWith('vomit-count'));
+    assert.deepEqual(counts.map(({period,answer,required}) => [period,answer,required]), [
+      ['어제','2회',true], ['오늘','',true],
+    ]);
+    assert.ok(remaining(input).some(slot => slot.id.startsWith('diarrhea-count')));
+    for (const slot of remaining(input)) {
+      if (slot.id !== counts[1].id) input.answers[slot.id] = '모르겠어요';
+    }
+    assert.throws(() => pages('/api/intakes',{method:'POST',body:input}), /후속 질문/);
+    input.answers[counts[1].id] = '1회';
+    const {id} = pages('/api/intakes',{method:'POST',body:input});
+    assert.deepEqual(readPagesDraft(id).timeline.filter(item => item.label.includes('토했나요')), [
+      {label:counts[0].label,text:'2회'},{label:counts[1].label,text:'1회'},
+    ]);
+  }
+});
+
+test('증상명 앞의 생략된 횟수와 뒷 시간대에 동일한 날짜를 연결한다', () => {
+  const input = confirm(intake('어제 아침 두 번, 저녁에는 토했어요. 처음 토한 건 그저께예요. 밥은 평소처럼 먹었어요.'));
+  assert.equal(input.answers['vomit-onset'], '그저께');
+  const counts = intakeQuestions(input).filter(slot => slot.id.startsWith('vomit-count'));
+  assert.deepEqual(counts.map(({period,answer,required}) => [period,answer,required]), [
+    ['어제 아침','2회',true], ['어제 저녁','',true],
+  ]);
+  assert.throws(() => pages('/api/intakes',{method:'POST',body:input}), /후속 질문/);
+  input.answers[counts[1].id] = '모르겠어요';
+  const {id} = pages('/api/intakes',{method:'POST',body:input});
+  assert.deepEqual(readPagesDraft(id).timeline.filter(item => item.label.includes('몇 번')), [
+    {label:counts[0].label,text:'2회'},{label:counts[1].label,text:'미확인 (모르겠어요)'},
+  ]);
+  const saved = {...input,draft:{},answers:{
+    'vomit-onset':'그저께', 'vomit-count-13i8_z0h':'모르겠어요', meal:input.answers.meal,
+  }};
+  assert.deepEqual(intakeQuestions(saved).filter(slot => slot.id.startsWith('vomit-count'))
+    .map(({period,answer}) => [period,answer]), [['저녁','모르겠어요']]);
+});
