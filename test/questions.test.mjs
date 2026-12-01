@@ -3113,3 +3113,60 @@ test('방문했다는 답변은 재진 경과나 약과 병력을 확인하지 �
   assert.deepEqual(resolveQuestionAnswer('병원에서 처방받은 약을 먹어요.',false,false,{id:'meds'}),
     {answer:'병원에서 처방받은 약을 먹어요.',clarify:false});
 });
+
+test('대조절에서 생략한 구토와 오늘 횟수를 연결한다', () => {
+  const input = confirm(intake(
+    '어제부터 토했어요. 어제는 두 번 토했지만 오늘은 한 번만 했어요. 밥은 평소와 같아요.',
+    {symptomSelections:['vomit','diarrhea']},
+  ));
+  const slots = intakeQuestions(input);
+  const counts = slots.filter(slot => slot.id.startsWith('vomit-count'));
+  assert.deepEqual(counts.map(({period,answer,required}) => [period,answer,required]), [
+    ['어제','2회',true], ['오늘','1회',true],
+  ]);
+  for (const slot of remaining(input)) input.answers[slot.id] = '모르겠어요';
+  const answers = {...input.answers};
+  delete answers[counts[1].id];
+  assert.throws(() => pages('/api/intakes',{method:'POST',body:{...input,answers}}), /후속 질문/);
+  const {id} = pages('/api/intakes',{method:'POST',body:input});
+  const {timeline} = readPagesDraft(id);
+  assert.ok(timeline.some(({label,text}) => label === '구토 관찰 시점 · 오늘' && text === '오늘'));
+  assert.deepEqual(timeline.filter(({label}) => counts.some(slot => slot.label === label)),
+    counts.map(({label,answer}) => ({label,text:answer})));
+});
+
+test('첫 관찰 바로 뒤의 구토 횟수로 날짜별 필수 질문을 닫는다', () => {
+  const input = confirm(intake('오늘 처음 토했어요. 한 번 토했어요. 밥은 평소와 같아요.'));
+  const counts = intakeQuestions(input).filter(slot => slot.id.startsWith('vomit-count'));
+  assert.deepEqual(counts.map(({period,answer,required}) => [period,answer,required]), [['오늘','1회',true]]);
+  assert.deepEqual(remaining(input), []);
+  const {id} = pages('/api/intakes',{method:'POST',body:input});
+  assert.ok(readPagesDraft(id).timeline.some(({label,text}) => label === counts[0].label && text === '1회'));
+
+  const saved = {...input,draft:{},answers:{
+    ...input.answers, [counts[0].id]:'모르겠어요', 'vomit-count':'1회',
+  }};
+  assert.deepEqual(intakeQuestions(saved).filter(slot => slot.id.startsWith('vomit-count'))
+    .map(({period,answer}) => [period,answer]), [['오늘','모르겠어요'], [undefined,'1회']]);
+});
+
+test('날짜가 바뀐 대조절에서 불확실한 횟수를 별도 필수 질문으로 남긴다', () => {
+  const input = confirm(intake('어제 처음 두 번 토했지만 오늘은 아마 한 번만 했어요. 밥은 평소와 같아요.'));
+  const counts = intakeQuestions(input).filter(slot => slot.id.startsWith('vomit-count'));
+  assert.deepEqual(counts.map(({period,answer,required}) => [period,answer,required]), [
+    ['어제','2회',true], ['오늘','',true],
+  ]);
+  assert.throws(() => pages('/api/intakes',{method:'POST',body:input}), /후속 질문/);
+  input.answers[counts[1].id] = '모르겠어요';
+  const {id} = pages('/api/intakes',{method:'POST',body:input});
+  assert.ok(readPagesDraft(id).timeline.some(({label,text}) =>
+    label === counts[1].label && text === '미확인 (모르겠어요)'));
+});
+
+test('첫 관찰 뒤에 다른 증상의 횟수가 오면 첫 관찰의 횟수를 비워 둔다', () => {
+  const input = confirm(intake('오늘 처음 토했어요. 한 번 설사했어요. 밥은 평소와 같아요.'));
+  const counts = intakeQuestions(input).filter(slot => slot.id.includes('-count'));
+  assert.deepEqual(counts.map(({id,period,answer}) => [id.split('-')[0],period,answer]), [
+    ['vomit','오늘',''], ['diarrhea',undefined,'1회'],
+  ]);
+});
