@@ -2848,3 +2848,39 @@ test('기존 접수의 날짜 없는 반복 설사 횟수 답변을 유지한다
   assert.equal(slot?.answer,'모르겠어요');
   assert.equal(slot.status,'unknown');
 });
+
+test('토가 문장 앞 주제이면 날짜 뒤의 증상 관찰을 별도로 묻는다', () => {
+  for (const occurrence of ['토는 오늘도 했어요', '토를 오늘 아침에도 또 했어요']) {
+    const input = confirm(intake('어제 처음 두 번 토했어요. '+occurrence+'. 밥은 절반 먹었어요.'));
+    const counts = intakeQuestions(input).filter(slot => slot.id.startsWith('vomit-count'));
+    const later = occurrence.includes('아침') ? '오늘 아침' : '오늘';
+    assert.deepEqual(counts.map(({period,answer,required}) => [period,answer,required]), [
+      ['어제','2회',true], [later,'',true],
+    ]);
+    assert.throws(() => pages('/api/intakes',{method:'POST',body:input}), /후속 질문/);
+    input.answers[counts[1].id] = '모르겠어요';
+    const {id} = pages('/api/intakes',{method:'POST',body:input});
+    assert.deepEqual(readPagesDraft(id).timeline.filter(item => item.label.includes('몇 번')), [
+      {label:counts[0].label,text:'2회'}, {label:counts[1].label,text:'미확인 (모르겠어요)'},
+    ]);
+  }
+  const explicit = confirm(intake('어제 처음 한 번 토했어요. 토는 오늘도 두 번 했어요. 밥은 절반 먹었어요.'));
+  assert.deepEqual(intakeQuestions(explicit).filter(slot => slot.id.startsWith('vomit-count'))
+    .map(({period,answer}) => [period,answer]), [['어제','1회'], ['오늘','2회']]);
+  const uncertain = confirm(intake('어제 처음 두 번 토했어요. 토는 오늘 아침에 했는지 모르겠어요. 밥은 절반 먹었어요.'));
+  assert.deepEqual(remaining(uncertain).map(({period,answer}) => [period,answer]), [['오늘 아침','']]);
+  const denied = confirm(intake('어제 처음 두 번 토했어요. 토는 오늘은 안 했어요. 밥은 절반 먹었어요.'));
+  assert.deepEqual(intakeQuestions(denied).filter(slot => slot.id.startsWith('vomit-count'))
+    .map(({period,answer}) => [period,answer]), [['어제','2회']]);
+});
+
+test('먹지 않았거나 먹지 못했다는 식사량은 확인 후 다시 묻지 않는다', () => {
+  for (const meal of ['밥은 전혀 먹지 않았어요', '사료는 거의 먹지 못했어요', '밥은 아예 안 먹었어요']) {
+    const input = confirm(intake('어제 저녁부터 두 번 토했어요. '+meal+'.'));
+    assert.equal(input.answers.meal, meal);
+    assert.deepEqual(remaining(input), []);
+    assert.ok(pages('/api/intakes',{method:'POST',body:input}).id);
+  }
+  const uncertain = confirm(intake('어제 저녁부터 두 번 토했어요. 밥은 전혀 먹지 않았는지 몰라요.'));
+  assert.deepEqual(remaining(uncertain).map(slot => slot.id), ['meal']);
+});
