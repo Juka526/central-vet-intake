@@ -2710,3 +2710,42 @@ test('기존 접수의 날짜 없는 설사 횟수 답변을 계속 읽을 수 �
   assert.equal(slot?.answer,'모르겠어요');
   assert.equal(slot.status,'unknown');
 });
+
+test('한글 시각별 구토 횟수를 각각 확인하고 한 시각만 정정할 수 있다', () => {
+  const input = confirm(intake('오늘 오후 두 시에 한 번 토했고 오늘 오후 세 시에 두 번 토했어요. 밥은 절반만 먹었어요.'));
+  input.answers['vomit-onset'] = '오늘';
+  const counts = intakeQuestions(input).filter(slot => slot.id.startsWith('vomit-count'));
+  assert.deepEqual(counts.map(({period,candidate,answer,required}) => [period,candidate?.value,answer,required]), [
+    ['오늘 오후 두 시','1회','1회',true], ['오늘 오후 세 시','2회','2회',true],
+  ]);
+  assert.deepEqual(remaining(input), []);
+  for (const {id} of counts) {
+    const answers = {...input.answers};
+    delete answers[id];
+    const incomplete = {...input,answers};
+    assert.match(validateIntake(incomplete), /후속 질문/);
+    assert.throws(() => pages('/api/intakes',{method:'POST',body:incomplete}), /후속 질문/);
+  }
+
+  const correction = '두 시에 세 번 토했어요.';
+  assert.deepEqual(resolveQuestionAnswer(correction,false,false,counts[0]), {answer:correction,clarify:false});
+  assert.deepEqual(resolveQuestionAnswer(correction,false,false,counts[1]), {answer:'',clarify:true});
+  input.answers[counts[0].id] = correction;
+  const {id} = pages('/api/intakes',{method:'POST',body:input});
+  assert.deepEqual(readPagesDraft(id).timeline.filter(item => item.label.includes('몇 번')), [
+    {label:counts[0].label,text:correction+' (보호자 정정)'},
+    {label:counts[1].label,text:'2회'},
+  ]);
+});
+
+test('기존 접수에서 오늘 오후로 저장한 횟수 답변을 계속 읽을 수 있다', () => {
+  const input = confirm(intake('오늘 오후 두 시에 한 번 토했고 오늘 오후 세 시에 두 번 토했어요. 밥은 절반만 먹었어요.'));
+  const saved = {...input,draft:{},answers:{
+    'vomit-seen-1350_za0_1350_16f8':'오늘 오후',
+    'vomit-count-1350_za0_1350_16f8':'1회',
+    'vomit-onset':'오늘',
+    meal:input.answers.meal,
+  }};
+  assert.deepEqual(intakeQuestions(saved).filter(slot => slot.id.startsWith('vomit-count'))
+    .map(({period,answer}) => [period,answer]), [['오늘 오후','1회']]);
+});
