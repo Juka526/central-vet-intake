@@ -3292,3 +3292,42 @@ test('물을 마셨고 뒤에 명시한 식사량만 확인 후보로 올린다'
   assert.match(result.hpi, /밥은 절반 먹었어요/u);
   assert.ok(result.missing.includes('물은 평소와 비교해 얼마나 마셨나요?'));
 });
+
+test('ISO 날짜의 별도 구토 관찰도 횟수 답변이 필요하다', () => {
+  const input = confirm(intake('2026년 11월 30일 처음 두 번 토했어요. 2026-12-01에도 토했어요. 밥은 평소처럼 먹었어요.'));
+  const counts = intakeQuestions(input).filter(slot => slot.id.startsWith('vomit-count'));
+  assert.deepEqual(counts.map(({period,answer}) => [period,answer]), [
+    ['2026년 11월 30일','2회'], ['2026-12-01',''],
+  ]);
+  assert.deepEqual(remaining(input).map(slot => slot.id), [counts[1].id]);
+  assert.throws(() => pages('/api/intakes',{method:'POST',body:input}), /후속 질문/);
+  input.answers[counts[1].id] = '모르겠어요';
+  const {id} = pages('/api/intakes',{method:'POST',body:input});
+  assert.ok(readPagesDraft(id).timeline.some(({label,text}) =>
+    label === counts[1].label && text === '미확인 (모르겠어요)'));
+});
+
+test('두 증상이 모두 시작했다고 명시한 날짜는 각 시작 시점에만 연결한다', () => {
+  const input = confirm(intake('어제 두 번 구토했고 오늘 한 번 설사했어요. 두 증상 모두 그저께 시작했어요. 밥은 평소처럼 먹었어요.'));
+  assert.equal(input.answers['vomit-onset'], '그저께');
+  assert.equal(input.answers['diarrhea-onset'], '그저께');
+  const counts = intakeQuestions(input).filter(slot => slot.id.includes('-count'));
+  assert.deepEqual(counts.map(({period,answer}) => [period,answer]), [['어제','2회'], ['오늘','1회']]);
+  assert.deepEqual(remaining(input), []);
+});
+
+test('불명확한 재진 복용약 답변은 한 번 되묻고 미확인으로 남긴다', () => {
+  const input = confirm(intake(short,{visitType:'return'}));
+  const required = remaining(input);
+  const slot = required.find(slot => slot.id === 'meds');
+  assert.deepEqual(resolveQuestionAnswer('별로예요',false,false,slot), {answer:'',clarify:true});
+  const resolved = resolveQuestionAnswer('별로예요',true,false,slot);
+  assert.deepEqual(resolved, {answer:'모르겠어요',clarify:false});
+  assert.deepEqual(resolveQuestionAnswer('없어요',false,false,slot), {answer:'없어요',clarify:false});
+  for (const {id} of required) input.answers[id] = '모르겠어요';
+  input.answers.meds = '별로예요';
+  assert.throws(() => pages('/api/intakes',{method:'POST',body:input}), /후속 질문/);
+  input.answers.meds = resolved.answer;
+  const {id} = pages('/api/intakes',{method:'POST',body:input});
+  assert.ok(readPagesDraft(id).missing.includes(slot.label));
+});
