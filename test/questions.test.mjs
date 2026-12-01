@@ -2641,7 +2641,7 @@ test('재진 약과 병력에서 모호한 상태나 관련 없는 활동을 확
   const input=confirm(intake(short,{visitType:'return'}));
   for (const slot of remaining(input)) input.answers[slot.id]='모르겠어요';
   const labels=[];
-  for (const [id,reply,valid] of [['meds','보통이에요','없어요'],['history','산책했어요','췌장염이요']]) {
+  for (const [id,reply,valid] of [['meds','보통이에요','없어요'],['history','산책했어요','췌장염이요'],['history','상태가 좀 그래요','없어요']]) {
     const slot=intakeQuestions(input).find(slot=>slot.id===id);
     assert.deepEqual(resolveQuestionAnswer(reply,false,false,slot),{answer:'',clarify:true});
     const retry=resolveQuestionAnswer(reply,true,false,slot);
@@ -2806,4 +2806,45 @@ test('상대 시점과 아직 세지 못한 횟수도 별도로 확인해야 접
     assert.ok(timeline.some(item => item.label === label && item.text === '미확인 (모르겠어요)'));
     assert.ok(missing.includes(label));
   }
+});
+
+for (const [observation, episodes] of [
+  ['오늘은 구토와 설사가 반복됐어요.', [['구토','오늘'],['설사','오늘']]],
+  ['오늘 아침에 또 했고 저녁에도 그랬어요.', [['구토','오늘 아침'],['구토','오늘 저녁']]],
+]) {
+  test('반복 관찰마다 필수 횟수를 확인한다 · '+observation, () => {
+    const input = confirm(intake('어제 두 번 토했어요. '+observation+' 밥은 평소와 같아요.'));
+    const labels = episodes.map(([symptom,period]) =>
+      period + (symptom === '구토' ? ' 몇 번 토했나요?' : ' 설사가 몇 번 있었나요?'));
+    const counts = intakeQuestions(input).filter(slot => slot.id.includes('-count'));
+    assert.deepEqual(counts.map(({label,answer,required}) => [label,answer,required]), [
+      ['어제 몇 번 토했나요?','2회',true],
+      ...labels.map(label => [label,'',true]),
+    ]);
+    for (const slot of remaining(input)) input.answers[slot.id] = '모르겠어요';
+    for (const slot of counts.slice(1)) {
+      const answers = {...input.answers};
+      delete answers[slot.id];
+      assert.throws(() => pages('/api/intakes',{method:'POST',body:{...input,answers}}), /후속 질문/);
+    }
+    const {id} = pages('/api/intakes',{method:'POST',body:input});
+    const {timeline,missing} = readPagesDraft(id);
+    assert.deepEqual(timeline.filter(item => item.label.includes('몇 번')), [
+      {label:counts[0].label,text:'2회'},
+      ...labels.map(label => ({label,text:'미확인 (모르겠어요)'})),
+    ]);
+    for (const [index,[symptom,period]] of episodes.entries()) {
+      assert.ok(timeline.some(item => item.label === symptom+' 관찰 시점 · '+period && item.text === period));
+      assert.ok(missing.includes(labels[index]));
+    }
+  });
+}
+
+test('기존 접수의 날짜 없는 반복 설사 횟수 답변을 유지한다', () => {
+  const input = intake('어제 두 번 토했어요. 오늘은 구토와 설사가 반복됐어요. 밥은 평소와 같아요.', {
+    draft:{}, answers:{'diarrhea-count':'모르겠어요'},
+  });
+  const slot = intakeQuestions(input).find(slot => slot.id === 'diarrhea-count');
+  assert.equal(slot?.answer,'모르겠어요');
+  assert.equal(slot.status,'unknown');
 });
