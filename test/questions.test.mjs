@@ -3080,3 +3080,36 @@ test('첫 구토와 두 번째 구토의 시각을 같은 날의 별개 관찰�
   assert.deepEqual(intakeQuestions(saved).filter(slot => slot.id.includes('-count'))
     .map(({period,answer}) => [period,answer]), [['오후 2시','2회']]);
 });
+
+test('요일을 덧붙이거나 앞 시점을 이어 말한 관찰의 횟수도 필수다', () => {
+  for (const [clause,period] of [
+    ['12월 1일 화요일에 또 토했어요','12월 1일 화요일'],
+    ['그 뒤에 또 토했어요','그 뒤'],
+    ['그 후에 다시 토했어요','그 후'],
+    ['그 뒤에 오늘 저녁에 다시 토했어요','오늘 저녁'],
+  ]) {
+    const input = confirm(intake('어제 처음 두 번 토했어요. '+clause+'. 밥은 절반만 먹었어요.'));
+    const counts = intakeQuestions(input).filter(slot => slot.id.startsWith('vomit-count'));
+    assert.deepEqual(counts.map(({period,answer}) => [period,answer]), [['어제','2회'],[period,'']]);
+    assert.throws(() => pages('/api/intakes',{method:'POST',body:input}), /후속 질문/);
+    input.answers[counts[1].id] = '모르겠어요';
+    const {id} = pages('/api/intakes',{method:'POST',body:input});
+    assert.deepEqual(readPagesDraft(id).timeline.filter(item => item.label.includes('몇 번')),
+      [{label:counts[0].label,text:'2회'},{label:counts[1].label,text:'미확인 (모르겠어요)'}]);
+  }
+});
+
+test('방문했다는 답변은 재진 경과나 약과 병력을 확인하지 않는다', () => {
+  const input = confirm(intake(short,{visitType:'return'}));
+  const required = remaining(input);
+  for (const id of ['vomit-course','followup','meds','history']) {
+    const slot = required.find(slot => slot.id === id);
+    const offTopic = '오늘 병원에 왔어요.';
+    assert.deepEqual(resolveQuestionAnswer(offTopic,false,false,slot), {answer:'',clarify:true});
+    assert.deepEqual(resolveQuestionAnswer(offTopic,true,false,slot), {answer:'모르겠어요',clarify:false});
+    const answers = {...input.answers,...Object.fromEntries(required.map(slot => [slot.id,'모르겠어요'])),[id]:offTopic};
+    assert.throws(() => pages('/api/intakes',{method:'POST',body:{...input,answers}}), /후속 질문/);
+  }
+  assert.deepEqual(resolveQuestionAnswer('병원에서 처방받은 약을 먹어요.',false,false,{id:'meds'}),
+    {answer:'병원에서 처방받은 약을 먹어요.',clarify:false});
+});
