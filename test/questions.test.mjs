@@ -2618,3 +2618,35 @@ test('지금 더 심한 경과와 평소와 같은 활력을 확인해 Pages 초
   assert.ok(!missing.includes(activity.label));
   for (const summary of [hpi,soapS]) assert.ok(summary.includes(activity.label+' '+activity.answer));
 });
+
+test('다른 증상 뒤의 명시적 저녁 관찰은 별도 구토 횟수를 묻는다', () => {
+  for (const transition of ['그 뒤에','그 후에','그 다음에']) {
+    const input = confirm(intake('오늘 두 번 토했어요. 오후에 기침을 했고 '+transition+
+      ' 오늘 저녁에도 다시 토했어요. 사료를 절반만 먹었어요.'));
+    const slots=intakeQuestions(input);
+    assert.equal(slots.find(slot=>slot.label==='오늘 몇 번 토했나요?').answer,'2회');
+    const evening=slots.find(slot=>slot.label==='오늘 저녁 몇 번 토했나요?');
+    assert.ok(evening?.required,transition);
+    assert.equal(evening.answer,'');
+    assert.ok(slots.some(slot=>slot.label==='오후 기침이 몇 번 있었나요?' && slot.required));
+    for (const slot of remaining(input)) if(slot.id!==evening.id) input.answers[slot.id]='모르겠어요';
+    assert.throws(()=>pages('/api/intakes',{method:'POST',body:input}),/후속 질문/);
+    input.answers[evening.id]='1회';
+    const {id}=pages('/api/intakes',{method:'POST',body:input});
+    assert.ok(readPagesDraft(id).timeline.some(({label,text})=>label===evening.label && text==='1회'));
+  }
+});
+
+test('재진 약과 병력에서 모호한 상태나 관련 없는 활동을 확인값으로 저장하지 않는다', () => {
+  const input=confirm(intake(short,{visitType:'return'}));
+  for (const slot of remaining(input)) input.answers[slot.id]='모르겠어요';
+  for (const [id,reply,valid] of [['meds','보통이에요','없어요'],['history','산책했어요','췌장염이요']]) {
+    const slot=intakeQuestions(input).find(slot=>slot.id===id);
+    assert.deepEqual(resolveQuestionAnswer(reply,false,false,slot),{answer:'',clarify:true});
+    assert.deepEqual(resolveQuestionAnswer(reply,true,false,slot),{answer:'모르겠어요',clarify:false});
+    assert.throws(()=>pages('/api/intakes',{method:'POST',body:{...input,answers:{...input.answers,[id]:reply}}}),/후속 질문/);
+    input.answers[id]=resolveQuestionAnswer(valid,false,false,slot).answer;
+    assert.equal(input.answers[id],valid);
+  }
+  assert.doesNotThrow(()=>pages('/api/intakes',{method:'POST',body:input}));
+});
