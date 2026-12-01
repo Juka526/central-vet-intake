@@ -2936,3 +2936,18 @@ test('기존 접수의 오늘 구토 횟수 답변을 계속 읽을 수 있다',
   const counts = intakeQuestions(saved).filter(slot => slot.id.startsWith('vomit-count'));
   assert.deepEqual(counts.map(({label,answer}) => [label,answer]), [['오늘 몇 번 토했나요?','3회']]);
 });
+
+test('이전 날짜보다 자주 토했다는 관찰의 오늘 횟수를 Pages에서 요구한다', () => {
+  const input = confirm(intake('어제 처음 토했어요. 어제 두 번 토했어요. 오늘은 어제보다 더 자주 토했어요. 밥은 반만 먹었어요.'));
+  assert.deepEqual(remaining(input).map(({label}) => label), ['오늘 몇 번 토했나요?']);
+  const counts = intakeQuestions(input).filter(slot => slot.id.startsWith('vomit-count'));
+  assert.deepEqual(counts.map(({period,answer,required}) => [period,answer,required]), [
+    ['어제','2회',true], ['오늘','',true],
+  ]);
+  assert.throws(() => pages('/api/intakes',{method:'POST',body:input}), /후속 질문/);
+  input.answers[counts[1].id] = '4회';
+  const {id} = pages('/api/intakes',{method:'POST',body:input});
+  assert.deepEqual(readPagesDraft(id).timeline.filter(item => item.label.includes('몇 번')), [
+    {label:counts[0].label,text:'2회'}, {label:counts[1].label,text:'4회'},
+  ]);
+});

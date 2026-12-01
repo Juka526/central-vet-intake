@@ -193,11 +193,12 @@ function liveRisk(answers=form.answers){const flags=assess(form.complaint,answer
 function followup() {
   const slots = intakeQuestions(form);
   const needsClarification = slot => !slot.answer && form.clarifying?.includes(slot.id);
+  const candidateSkipped = slot => form.skippedCandidates?.includes(slot.id);
   const requiredClarification = slots.find(slot => slot.required && needsClarification(slot));
   const candidates = requiredClarification ? [] : slots.filter(slot =>
-    !slot.answer && slot.candidate && !needsClarification(slot) && !form.skippedCandidates?.includes(slot.id));
+    !slot.answer && slot.candidate && !needsClarification(slot) && !candidateSkipped(slot));
   const hasRequiredCandidates = candidates.some(slot => slot.required);
-  const pending = slots.filter(slot => !slot.answer && (!slot.required || !slot.candidate));
+  const pending = slots.filter(slot => !slot.answer && (!slot.required || !slot.candidate || candidateSkipped(slot)));
   const current = requiredClarification ?? pending.find(slot => slot.required)
     ?? slots.find(needsClarification) ?? pending.find(slot => slot.id === form.optionalQuestion);
   const clarifying = current && needsClarification(current);
@@ -213,7 +214,7 @@ function followup() {
       <button class="secondary" data-action="confirm-candidates">후보 값 확인</button></section>` : ''}
     ${hasRequiredCandidates ? '' : current ? `<div class="question"><label for="q-${current.id}">${esc(current.label)}</label>
         <small>${current.candidate && !clarifying ? `원문 <q>${esc(current.candidate.evidence)}</q>` : clarifying ? clarification(current) : '모르면 “모르겠어요”, 해당하지 않으면 “없어요”로 답해 주세요.'}</small>
-        <textarea id="q-${current.id}" data-current="${current.id}" rows="2" maxlength="1200">${clarifying ? '' : esc(current.candidate?.value ?? '')}</textarea>
+        <textarea id="q-${current.id}" data-current="${current.id}" rows="2" maxlength="1200">${clarifying || candidateSkipped(current) ? '' : esc(current.candidate?.value ?? '')}</textarea>
         <div class="button-row"><button class="secondary" data-action="save-answer">답변 확인</button>
         <button class="text-btn" data-action="unknown-answer">모르겠어요</button></div></div>` : '<p>필수 질문을 확인했어요. 위험 징후 확인으로 넘어갈 수 있어요.</p>'}
     ${answered.length ? `<details><summary>확인한 답변 수정</summary>
@@ -386,7 +387,8 @@ async function next(){
   if(step===2){
     const slots = intakeQuestions(form);
     if(slots.some(slot => slot.dateConflict)) throw new Error('같은 증상의 관찰일이 겹칩니다. 확인한 답변에서 관찰 시점을 다시 확인해 주세요.');
-    if($('[data-action="confirm-candidates"]') && slots.some(slot => slot.required && !slot.answer && slot.candidate)){
+    if($('[data-action="confirm-candidates"]') && slots.some(slot =>
+      slot.required && !slot.answer && slot.candidate && !form.skippedCandidates?.includes(slot.id))){
       $('[data-action="confirm-candidates"]').focus();
       throw new Error('답변 후보를 확인해 주세요.');
     }
@@ -561,7 +563,7 @@ $('#app').addEventListener('click',async e=>{
         const id = field.dataset[attribute];
         const slot = slots.get(id);
         if(attribute==='edit' && field.value.trim()===slot.answer) continue;
-        if(attribute==='candidate' && !slot.required && !field.value.trim()){
+        if(attribute==='candidate' && !field.value.trim()){
           (form.skippedCandidates ??= []).push(id);
           continue;
         }

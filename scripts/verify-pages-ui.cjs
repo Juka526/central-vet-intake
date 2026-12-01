@@ -445,6 +445,25 @@ async function run() {
     assert.match(await page.locator('#review-hpi').inputValue(), /얼마나 먹었나요\? 미확인 \(모르겠어요\)/);
     await page.reload();
     await startLeo();
+    await page.locator('#complaint').fill('어제 저녁부터 두 번 토했어요. 사료를 절반만 먹었어요.');
+    await action('next');
+    await page.locator('[data-candidate="vomit-count"]').fill('');
+    await action('confirm-candidates');
+    const unansweredCount = page.locator('[data-current="vomit-count"]');
+    assert.equal(await unansweredCount.inputValue({timeout: 2000}), '');
+    assert.equal(await page.locator('[data-candidate]').count(), 0);
+    assert.equal(await page.locator('[data-edit="vomit-count"]').count(), 0);
+    assert.equal(await page.locator('[data-edit="vomit-onset"]').inputValue(), '어제 저녁');
+    assert.equal(await page.locator('[data-edit="meal"]').inputValue(), '사료를 절반만 먹었어요');
+    await action('next');
+    assert.equal(await unansweredCount.evaluate(field => field === document.activeElement), true);
+    await action('unknown-answer');
+    assert.equal(await page.locator('[data-edit="vomit-count"]').inputValue(), '모르겠어요');
+    await action('next');
+    await submit();
+
+    await page.reload();
+    await startLeo();
     await page.locator('#complaint').fill('어제 저녁부터 두 번 토했어요. 사료를 절반만 먹었어요. 물은 평소와 같아요.');
     await action('next');
     await page.locator('[data-candidate="water"]').fill('');
