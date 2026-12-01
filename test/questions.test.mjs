@@ -2784,3 +2784,26 @@ test('뒤 문장의 증상명에 이어지는 날짜별 횟수를 놓치지 않�
     {label:counts[0].label,text:'2회'}, {label:counts[1].label,text:'1회'},
   ]);
 });
+
+test('상대 시점과 아직 세지 못한 횟수도 별도로 확인해야 접수된다', () => {
+  for (const [episodes, first, later] of [
+    ['어제부터 토했어요. 한 시간 전 두 번 토했고 30분 전에도 토했어요.', '한 시간 전', '30분 전'],
+    ['어제부터 구토했어요. 어제는 두 번이었고, 오늘은 아직 횟수를 못 셌어요.', '어제', '오늘'],
+  ]) {
+    const input = confirm(intake(episodes + ' 밥은 평소와 같아요.', {symptomSelections:['vomit']}));
+    const [count] = remaining(input);
+    const label = later + ' 몇 번 토했나요?';
+    assert.deepEqual(remaining(input).map(slot => slot.label), [label]);
+    assert.ok(intakeQuestions(input).some(slot => slot.id.startsWith('vomit-seen-') && slot.answer === later));
+    assert.match(validateIntake(input), /후속 질문/);
+    assert.throws(() => pages('/api/intakes',{method:'POST',body:input}), /후속 질문/);
+
+    input.answers[count.id] = '모르겠어요';
+    const {id} = pages('/api/intakes',{method:'POST',body:input});
+    const {timeline,missing} = readPagesDraft(id);
+    assert.ok(timeline.some(item => item.label === first + ' 몇 번 토했나요?' && item.text === '2회'));
+    assert.ok(timeline.some(item => item.label === '구토 관찰 시점 · ' + later && item.text === later));
+    assert.ok(timeline.some(item => item.label === label && item.text === '미확인 (모르겠어요)'));
+    assert.ok(missing.includes(label));
+  }
+});
