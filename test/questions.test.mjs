@@ -3217,3 +3217,44 @@ test('토하기 시작했다고 명시한 날짜를 확인하면 시작일을 �
   const missingCount = confirm(intake(input.complaint.replace('오늘 한 번','오늘')));
   assert.deepEqual(remaining(missingCount).map(slot => slot.label), ['오늘 몇 번 토했나요?']);
 });
+
+test('날짜를 명시한 구토 합계는 각 날짜에 연결하고 불확실한 값은 다시 확인한다', () => {
+  for (const [complaint,expected] of [
+    ['어제 토한 건 총 두 번이고 오늘 토한 건 세 번이에요.', ['2회','3회']],
+    ['어제 토한 횟수는 총 두 번이에요. 오늘 토한 게 세 번이에요.', ['2회','3회']],
+    ['어제 토한 건 총 두 번인지 모르겠어요. 오늘 세 번 토했어요.', ['','3회']],
+  ]) {
+    const input = confirm(intake(complaint+' 밥은 평소처럼 먹었어요.'));
+    input.answers['vomit-onset'] = '어제';
+    const counts = intakeQuestions(input).filter(slot => slot.id.startsWith('vomit-count'));
+    assert.deepEqual(counts.map(({period,answer,required}) => [period,answer,required]), [
+      ['어제',expected[0],true], ['오늘',expected[1],true],
+    ]);
+    const answers = {...input.answers};
+    delete answers[counts[0].id];
+    assert.throws(() => pages('/api/intakes',{method:'POST',body:{...input,answers}}), /후속 질문/);
+    input.answers[counts[0].id] ||= '모르겠어요';
+    const {id} = pages('/api/intakes',{method:'POST',body:input});
+    assert.deepEqual(readPagesDraft(id).timeline.filter(item => item.label.includes('몇 번')),
+      [{label:counts[0].label,text:expected[0] || '미확인 (모르겠어요)'},{label:counts[1].label,text:expected[1]}]);
+  }
+});
+
+test('증상만 보고한 답을 복용약이나 과거 진단 기록으로 저장하지 않는다', () => {
+  const input = confirm(intake(short,{visitType:'return'}));
+  const required = remaining(input);
+  for (const id of ['meds','history']) {
+    const slot = required.find(slot => slot.id === id);
+    for (const offTopic of ['오늘 세 번 토했어요', '어제 두 번 기침했어요']) {
+      assert.deepEqual(resolveQuestionAnswer(offTopic,false,false,slot), {answer:'',clarify:true});
+      assert.deepEqual(resolveQuestionAnswer(offTopic,true,false,slot), {answer:'모르겠어요',clarify:false});
+      const answers = {...input.answers,...Object.fromEntries(required.map(slot => [slot.id,'모르겠어요'])),[id]:offTopic};
+      assert.throws(() => pages('/api/intakes',{method:'POST',body:{...input,answers}}), /후속 질문/);
+    }
+  }
+  for (const [id,answer] of [
+    ['history','만성 피부염이에요.'],
+    ['history','예전에 췌장염 진단을 받았고 오늘 세 번 토했어요.'],
+    ['meds','오늘 세 번 토해서 처방약을 먹였어요.'],
+  ]) assert.deepEqual(resolveQuestionAnswer(answer,false,false,{id}), {answer,clarify:false});
+});
