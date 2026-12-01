@@ -2640,13 +2640,73 @@ test('다른 증상 뒤의 명시적 저녁 관찰은 별도 구토 횟수를 �
 test('재진 약과 병력에서 모호한 상태나 관련 없는 활동을 확인값으로 저장하지 않는다', () => {
   const input=confirm(intake(short,{visitType:'return'}));
   for (const slot of remaining(input)) input.answers[slot.id]='모르겠어요';
+  const labels=[];
   for (const [id,reply,valid] of [['meds','보통이에요','없어요'],['history','산책했어요','췌장염이요']]) {
     const slot=intakeQuestions(input).find(slot=>slot.id===id);
     assert.deepEqual(resolveQuestionAnswer(reply,false,false,slot),{answer:'',clarify:true});
-    assert.deepEqual(resolveQuestionAnswer(reply,true,false,slot),{answer:'모르겠어요',clarify:false});
+    const retry=resolveQuestionAnswer(reply,true,false,slot);
+    assert.deepEqual(retry,{answer:'모르겠어요',clarify:false});
     assert.throws(()=>pages('/api/intakes',{method:'POST',body:{...input,answers:{...input.answers,[id]:reply}}}),/후속 질문/);
-    input.answers[id]=resolveQuestionAnswer(valid,false,false,slot).answer;
-    assert.equal(input.answers[id],valid);
+    assert.deepEqual(resolveQuestionAnswer(valid,false,false,slot),{answer:valid,clarify:false});
+    input.answers[id]=retry.answer;
+    labels.push(slot.label);
   }
-  assert.doesNotThrow(()=>pages('/api/intakes',{method:'POST',body:input}));
+  const {id}=pages('/api/intakes',{method:'POST',body:input});
+  const {hpi,missing}=readPagesDraft(id);
+  for (const label of labels) {
+    assert.ok(hpi.includes(label+' 미확인 (모르겠어요)'));
+    assert.ok(missing.includes(label));
+  }
+});
+
+for (const [observation, symptoms] of [
+  ['오늘 구토도 설사도 각각 한 번인지 두 번인지 모르겠어요.', ['구토','설사']],
+  ['오늘 한 번인지 두 번인지 모르겠어요.', ['구토']],
+]) {
+  test('횟수만 불확실한 오늘 관찰에는 증상별로 필수 질문이 남는다 · '+observation, () => {
+    const input = confirm(intake('어제 두 번 토했어요. '+observation+' 밥은 평소와 같아요.'));
+    const counts = intakeQuestions(input).filter(slot => slot.id.includes('-count'));
+    const labels = symptoms.map(name => name === '구토' ? '오늘 몇 번 토했나요?' : '오늘 설사가 몇 번 있었나요?');
+    assert.deepEqual(counts.map(({label,period,answer,required}) => [label,period,answer,required]), [
+      ['어제 몇 번 토했나요?','어제','2회',true],
+      ...labels.map(label => [label,'오늘','',true]),
+    ]);
+    for (const slot of remaining(input).filter(slot => !slot.id.includes('-count'))) {
+      input.answers[slot.id] = '어제';
+    }
+    for (const count of counts.slice(1)) {
+      assert.equal(count.candidate,null);
+      input.answers[count.id] = resolveQuestionAnswer('모르겠어요',false,false,count).answer;
+    }
+    for (const count of counts.slice(1)) {
+      const answers = {...input.answers};
+      delete answers[count.id];
+      assert.throws(() => pages('/api/intakes',{method:'POST',body:{...input,answers}}), /후속 질문/);
+    }
+    const {id} = pages('/api/intakes',{method:'POST',body:input});
+    const {timeline,missing} = readPagesDraft(id);
+    assert.deepEqual(timeline.filter(item => item.label.includes('몇 번')), [
+      {label:counts[0].label,text:'2회'},
+      ...labels.map(label => ({label,text:'미확인 (모르겠어요)'})),
+    ]);
+    for (const [index,name] of symptoms.entries()) {
+      assert.ok(timeline.some(item => item.label === name+' 관찰 시점 · 오늘' && item.text === '오늘'));
+      assert.ok(missing.includes(labels[index]));
+    }
+  });
+}
+
+test('직전 관찰에 증상이 여럿이면 생략된 횟수를 특정 증상에 연결하지 않는다', () => {
+  const input = confirm(intake('어제 구토와 설사가 각각 두 번 있었어요. 오늘 한 번인지 두 번인지 모르겠어요.'));
+  const counts = intakeQuestions(input).filter(slot => slot.id.includes('-count'));
+  assert.deepEqual(counts.map(({period,answer}) => [period,answer]), [['어제','2회'],['어제','2회']]);
+});
+
+test('기존 접수의 날짜 없는 설사 횟수 답변을 계속 읽을 수 있다', () => {
+  const input = intake('어제 두 번 토했어요. 오늘 구토도 설사도 각각 한 번인지 두 번인지 모르겠어요. 밥은 평소와 같아요.', {
+    answers:{'diarrhea-count':'모르겠어요'}, draft:{},
+  });
+  const slot = intakeQuestions(input).find(slot => slot.id === 'diarrhea-count');
+  assert.equal(slot?.answer,'모르겠어요');
+  assert.equal(slot.status,'unknown');
 });
