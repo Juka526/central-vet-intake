@@ -2749,3 +2749,38 @@ test('기존 접수에서 오늘 오후로 저장한 횟수 답변을 계속 읽
   assert.deepEqual(intakeQuestions(saved).filter(slot => slot.id.startsWith('vomit-count'))
     .map(({period,answer}) => [period,answer]), [['오늘 오후','1회']]);
 });
+
+test('직전 구토에 이어 오늘 한 차례 더라고 말하면 날짜별 횟수를 확인한다', () => {
+  for (const reply of ['한 차례 더요', '한 번 더', '또 한 번 더요']) {
+    const input = confirm(intake('어제 두 번 토했고 오늘 '+reply+'. 밥은 평소대로 먹었어요.'));
+    input.answers['vomit-onset'] = '어제';
+    const counts = intakeQuestions(input).filter(slot => slot.id.startsWith('vomit-count'));
+    assert.deepEqual(counts.map(({period,answer,required}) => [period,answer,required]), [
+      ['어제','2회',true], ['오늘','1회',true],
+    ]);
+    const answers = {...input.answers};
+    delete answers[counts[1].id];
+    assert.throws(() => pages('/api/intakes',{method:'POST',body:{...input,answers}}), /후속 질문/);
+    const {id} = pages('/api/intakes',{method:'POST',body:input});
+    assert.deepEqual(readPagesDraft(id).timeline.filter(item => item.label.includes('몇 번')),
+      counts.map(({label,answer}) => ({label,text:answer})));
+  }
+  const separated = intake('어제 두 번 토했어요. 밥을 먹었어요. 오늘 한 차례 더요.');
+  assert.deepEqual(intakeQuestions(separated).filter(slot => slot.id.startsWith('vomit-count'))
+    .map(({period}) => period), ['어제']);
+});
+
+test('뒤 문장의 증상명에 이어지는 날짜별 횟수를 놓치지 않는다', () => {
+  const input = confirm(intake('어제 2번, 오늘 1번씩 토했어요. 밥은 평소대로 먹었어요.'));
+  input.answers['vomit-onset'] = '어제';
+  const counts = intakeQuestions(input).filter(slot => slot.id.startsWith('vomit-count'));
+  assert.deepEqual(counts.map(({period,answer,required}) => [period,answer,required]), [
+    ['어제','2회',true], ['오늘','',true],
+  ]);
+  assert.throws(() => pages('/api/intakes',{method:'POST',body:input}), /후속 질문/);
+  input.answers[counts[1].id] = '1회';
+  const {id} = pages('/api/intakes',{method:'POST',body:input});
+  assert.deepEqual(readPagesDraft(id).timeline.filter(item => item.label.includes('몇 번')), [
+    {label:counts[0].label,text:'2회'}, {label:counts[1].label,text:'1회'},
+  ]);
+});
