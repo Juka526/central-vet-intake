@@ -2884,3 +2884,55 @@ test('먹지 않았거나 먹지 못했다는 식사량은 확인 후 다시 묻
   const uncertain = confirm(intake('어제 저녁부터 두 번 토했어요. 밥은 전혀 먹지 않았는지 몰라요.'));
   assert.deepEqual(remaining(uncertain).map(slot => slot.id), ['meal']);
 });
+
+for (const [complaint, periods, symptomSelections] of [
+  ['지난주 금요일에 한 번 토했고 이번 주 월요일에 두 번 토했어요. 밥은 평소와 같아요.',
+    ['지난주 금요일', '이번 주 월요일'], ['vomit','diarrhea']],
+  ['오늘 일어나자마자 한 번 토했고 산책하다가 두 번 토했어요.',
+    ['오늘 일어나자마자', '산책하다가'], ['vomit']],
+]) {
+  test('관찰별 필수 구토 횟수를 확인하고 한 건만 정정한다 · ' + complaint, () => {
+    const input = confirm(intake(complaint, {symptomSelections}));
+    const counts = intakeQuestions(input).filter(slot => slot.id.startsWith('vomit-count'));
+    assert.deepEqual(counts.map(({period,answer,required}) => [period,answer,required]), [
+      [periods[0],'1회',true], [periods[1],'2회',true],
+    ]);
+    for (const slot of remaining(input)) input.answers[slot.id] = '모르겠어요';
+    for (const {id} of counts) {
+      const answers = {...input.answers};
+      delete answers[id];
+      assert.throws(() => pages('/api/intakes',{method:'POST',body:{...input,answers}}), /후속 질문/);
+    }
+    input.answers[counts[0].id] = '3회';
+    const {id} = pages('/api/intakes',{method:'POST',body:input});
+    assert.deepEqual(readPagesDraft(id).timeline.filter(item => counts.some(count => count.label === item.label)), [
+      {label:counts[0].label,text:'3회 (보호자 정정)'},
+      {label:counts[1].label,text:'2회'},
+    ]);
+  });
+}
+
+test('날짜가 있는 식사 응답을 구토 시작 시점으로 저장하지 않는다', () => {
+  const input = confirm(intake('토했어요. 밥은 평소와 같아요.'));
+  const onset = remaining(input).find(slot => slot.id === 'vomit-onset');
+  const reply = '오늘은 밥을 먹었어요';
+  for (const slot of remaining(input)) input.answers[slot.id] = '모르겠어요';
+  input.answers[onset.id] = reply;
+  assert.deepEqual(resolveQuestionAnswer(reply,false,false,onset), {answer:'',clarify:true});
+  assert.throws(() => pages('/api/intakes',{method:'POST',body:input}), /시작 시점 후속 질문/);
+  assert.deepEqual(resolveQuestionAnswer('오늘 처음 토했고 밥도 먹었어요',true,false,onset),
+    {answer:'오늘 처음 토했고 밥도 먹었어요',clarify:false});
+  input.answers[onset.id] = resolveQuestionAnswer(reply,true,false,onset).answer;
+  const {id} = pages('/api/intakes',{method:'POST',body:input});
+  const {timeline,missing} = readPagesDraft(id);
+  assert.ok(missing.includes(onset.label));
+  assert.ok(timeline.some(({label,text}) => label === onset.label && text === '미확인 (모르겠어요)'));
+});
+
+test('기존 접수의 오늘 구토 횟수 답변을 계속 읽을 수 있다', () => {
+  const saved = intake('오늘 일어나자마자 한 번 토했고 산책하다가 두 번 토했어요.', {
+    draft:{}, answers:{'vomit-count-1350_za0':'3회'},
+  });
+  const counts = intakeQuestions(saved).filter(slot => slot.id.startsWith('vomit-count'));
+  assert.deepEqual(counts.map(({label,answer}) => [label,answer]), [['오늘 몇 번 토했나요?','3회']]);
+});
