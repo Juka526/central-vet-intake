@@ -3258,3 +3258,37 @@ test('증상만 보고한 답을 복용약이나 과거 진단 기록으로 저�
     ['meds','오늘 세 번 토해서 처방약을 먹였어요.'],
   ]) assert.deepEqual(resolveQuestionAnswer(answer,false,false,{id}), {answer,clarify:false});
 });
+
+test('저녁에 또요는 직전 구토의 같은 날 저녁 관찰이며 횟수 답변이 필요하다', () => {
+  const input = confirm(intake(
+    '어제부터 토했어요. 어제 두 번 토했고 오늘 아침에도 토했어요. 저녁에 또요. 밥은 절반 먹었어요.',
+    {symptomSelections:['vomit','diarrhea']},
+  ));
+  const counts = intakeQuestions(input).filter(slot => slot.id.startsWith('vomit-count'));
+  assert.deepEqual(counts.map(({period,answer,required}) => [period,answer,required]), [
+    ['어제','2회',true], ['오늘 아침','',true], ['오늘 저녁','',true],
+  ]);
+  input.answers[counts[1].id] = '1회';
+  for (const slot of remaining(input)) {
+    if (slot.id !== counts[2].id) input.answers[slot.id] = '모르겠어요';
+  }
+  assert.deepEqual(remaining(input).map(slot => slot.id), [counts[2].id]);
+  assert.throws(() => pages('/api/intakes',{method:'POST',body:input}), /후속 질문/);
+
+  input.answers[counts[2].id] = '모르겠어요';
+  const {id} = pages('/api/intakes',{method:'POST',body:input});
+  const {timeline} = readPagesDraft(id);
+  assert.ok(timeline.some(({label,text}) => label === '구토 관찰 시점 · 오늘 저녁' && text === '오늘 저녁'));
+  assert.ok(timeline.some(({label,text}) => label === counts[2].label && text === '미확인 (모르겠어요)'));
+});
+
+test('물을 마셨고 뒤에 명시한 식사량만 확인 후보로 올린다', () => {
+  const input = confirm(intake('어제부터 두 번 토했어요. 물을 마셨고 밥은 절반 먹었어요.'));
+  assert.equal(input.answers.meal, '밥은 절반 먹었어요');
+  assert.equal(input.answers.water, undefined);
+  assert.deepEqual(remaining(input), []);
+  const {id} = pages('/api/intakes',{method:'POST',body:input});
+  const result = readPagesDraft(id);
+  assert.match(result.hpi, /밥은 절반 먹었어요/u);
+  assert.ok(result.missing.includes('물은 평소와 비교해 얼마나 마셨나요?'));
+});
