@@ -3170,3 +3170,50 @@ test('첫 관찰 뒤에 다른 증상의 횟수가 오면 첫 관찰의 횟수�
     ['vomit','오늘',''], ['diarrhea',undefined,'1회'],
   ]);
 });
+
+test('날짜를 모르는 추가 구토의 횟수를 별도로 확인하고 Pages 초안에 남긴다', () => {
+  const input = confirm(intake(
+    '어제부터 토했어요. 어제 두 번 토했어요. 또 한 번 토했는데 날짜는 기억이 안 나요. 사료를 절반만 먹었어요.',
+  ));
+  const slots = intakeQuestions(input);
+  const counts = slots.filter(slot => slot.id.startsWith('vomit-count'));
+  const observations = slots.filter(slot => slot.id.startsWith('vomit-seen-'));
+  assert.deepEqual(counts.map(({answer,required}) => [answer,required]), [['2회',true],['1회',true]]);
+  assert.deepEqual(observations.map(({answer,status}) => [answer,status]), [['어제','confirmed'],['모르겠어요','unknown']]);
+  assert.deepEqual(remaining(input), []);
+  for (const count of counts) {
+    const answers = {...input.answers};
+    delete answers[count.id];
+    assert.throws(() => pages('/api/intakes',{method:'POST',body:{...input,answers}}), /후속 질문/);
+  }
+  input.answers[counts[0].id] = '4회';
+  const {id} = pages('/api/intakes',{method:'POST',body:input});
+  const result = readPagesDraft(id);
+  assert.ok(result.missing.includes(observations[1].label));
+  for (const [slot,value] of [[counts[0],'4회 (보호자 정정)'],[counts[1],'1회'],[observations[1],'미확인 (모르겠어요)']]) {
+    assert.ok(result.timeline.some(({label,text}) => label === slot.label && text === value));
+  }
+
+  input.answers[observations[1].id] = '오늘';
+  const corrected = intakeQuestions(input).find(slot => slot.id === counts[1].id);
+  assert.equal(corrected.period,'오늘');
+  assert.equal(corrected.answer,'1회');
+  const correctedIntake = pages('/api/intakes',{method:'POST',body:input});
+  assert.ok(readPagesDraft(correctedIntake.id).timeline.some(({label,text}) =>
+    label === observations[1].label+' · 오늘' && text === '오늘 (보호자 정정)'));
+
+  const unsure = confirm(intake(input.complaint.replace('또 한 번','또 아마 한 번')));
+  assert.deepEqual(remaining(unsure).map(slot => slot.id), [counts[1].id]);
+  assert.throws(() => pages('/api/intakes',{method:'POST',body:unsure}), /후속 질문/);
+});
+
+test('토하기 시작했다고 명시한 날짜를 확인하면 시작일을 다시 묻지 않는다', () => {
+  const input = confirm(intake('어제 토하기 시작했어요. 오늘 한 번 토했어요. 사료를 절반만 먹었어요.'));
+  assert.equal(input.answers['vomit-onset'],'어제');
+  assert.deepEqual(remaining(input), []);
+  const {id} = pages('/api/intakes',{method:'POST',body:input});
+  assert.ok(readPagesDraft(id).timeline.some(({label,text}) => label === '처음 토한 때가 언제였나요?' && text === '어제'));
+
+  const missingCount = confirm(intake(input.complaint.replace('오늘 한 번','오늘')));
+  assert.deepEqual(remaining(missingCount).map(slot => slot.label), ['오늘 몇 번 토했나요?']);
+});
