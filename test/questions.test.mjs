@@ -3489,3 +3489,40 @@ test('병원에 가려는 의도를 가려움으로 읽지 않는다', () => {
   const itching = intake('피부가 가려워서 병원 가려고요.');
   assert.ok(intakeQuestions(itching).some(slot => slot.id === 'skin-location'));
 });
+
+for (const [complaint, expected] of [
+  ['어제 두 번 토했고 오늘은 방금도 한 번 토했어요. 밥은 평소의 절반만 먹었어요.',
+    [['어제','2회'], ['오늘 방금','1회']]],
+  ['어제 두 번 토했어요. 오늘 오후 2시에 토했고 오후 2시 반에 다시 토했어요. 밥은 평소의 절반만 먹었어요.',
+    [['어제','2회'], ['오늘 오후 2시',''], ['오늘 오후 2시 반','']]],
+  ['어제 두 번 토했어요. 오늘도 한 번 토했고 오늘 자고 일어나서도 토했어요. 밥은 평소의 절반만 먹었어요.',
+    [['어제','2회'], ['오늘','1회'], ['오늘 자고 일어나서','']]],
+]) {
+  test('추가 구토를 별개 관찰로 확인한다 · '+complaint, () => {
+    const input = confirm(intake(complaint));
+    input.answers['vomit-onset'] = '어제';
+    const counts = intakeQuestions(input).filter(slot => slot.id.startsWith('vomit-count'));
+    assert.deepEqual(counts.map(({period,answer,required}) => [period,answer,required]),
+      expected.map(([period,answer]) => [period,answer,true]));
+    for (const {id,answer} of counts) input.answers[id] = answer || '모르겠어요';
+    for (const {id} of counts) {
+      const answers = {...input.answers};
+      delete answers[id];
+      assert.throws(() => pages('/api/intakes',{method:'POST',body:{...input,answers}}), /후속 질문/);
+    }
+    const previous = {...input,draft:{},answers:{...input.answers}};
+    delete previous.answers[counts.at(-1).id];
+    const lastObservation = intakeQuestions(input).find(slot => slot.label === '구토 관찰 시점 · '+counts.at(-1).period);
+    delete previous.answers[lastObservation.id];
+    assert.deepEqual(intakeQuestions(previous).filter(slot => slot.id.startsWith('vomit-count'))
+      .map(({period}) => period), expected.slice(0,-1).map(([period]) => period));
+
+    assert.deepEqual(remaining(input), []);
+    const {id} = pages('/api/intakes',{method:'POST',body:input});
+    const {timeline} = readPagesDraft(id);
+    for (const {period,label,answer} of counts) {
+      assert.ok(timeline.some(item => item.label === '구토 관찰 시점 · '+period && item.text === period));
+      assert.ok(timeline.some(item => item.label === label && item.text === (answer || '미확인 (모르겠어요)')));
+    }
+  });
+}
