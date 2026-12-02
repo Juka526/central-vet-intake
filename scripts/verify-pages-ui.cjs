@@ -493,6 +493,28 @@ async function run() {
     assert.match(await page.locator('#review-hpi').inputValue(), /오늘 몇 번 토했나요\? 미확인 \(모르겠어요\)/);
     assert.match(await page.locator('.missing-box').textContent(), /오늘 몇 번 토했나요/);
 
+    await page.reload();
+    await startLeo();
+    await page.locator('#complaint').fill('어제 새벽 3시에 토했고 5시에 또 구토했어요. 사료를 절반만 먹었어요.');
+    await action('next');
+    await action('confirm-candidates');
+    for (const [label,answer] of [
+      ['어제 새벽 3시 몇 번 토했나요?', '1회'],
+      ['어제 5시 몇 번 토했나요?', '모르겠어요'],
+      ['처음 토한 때가 언제였나요?', '어제'],
+    ]) {
+      await action('next');
+      assert.equal(await page.locator(':focus').evaluate(field => field.labels[0].textContent), label);
+      await page.getByLabel(label, {exact:true}).fill(answer);
+      await action('save-answer');
+    }
+    await action('next');
+    await submit();
+    await openReview();
+    const clockHpi = await page.locator('#review-hpi').inputValue();
+    assert.ok(clockHpi.includes('어제 새벽 3시 몇 번 토했나요? 1회'));
+    assert.ok(clockHpi.includes('어제 5시 몇 번 토했나요? 미확인 (모르겠어요)'));
+
     for (const confirmWater of [true, false]) {
       await page.reload();
       await startLeo();

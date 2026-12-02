@@ -3371,3 +3371,43 @@ test('증상명 앞의 생략된 횟수와 뒷 시간대에 동일한 날짜를 
   assert.deepEqual(intakeQuestions(saved).filter(slot => slot.id.startsWith('vomit-count'))
     .map(({period,answer}) => [period,answer]), [['저녁','모르겠어요']]);
 });
+
+test('관찰 시각과 생략된 동사를 처리해 시점별 필수 횟수를 Pages 초안에 남긴다', () => {
+  for (const [complaint,expected] of [
+    ['어제 새벽 3시에 토했고 5시에 또 구토했어요.', [['어제 새벽 3시',''], ['어제 5시','']]],
+    ['어제 한 번 토했고 오늘 아침에 두 번 하고 저녁에 또 세 번 했어요.',
+      [['어제','1회'], ['오늘 아침','2회'], ['오늘 저녁','3회']]],
+    ['어제 아침부터 토하기 시작했어요. 오늘 두 번 토했어요.', [['어제 아침',''], ['오늘','2회']]],
+  ]) {
+    const input = confirm(intake(complaint+' 사료를 절반만 먹었어요.'));
+    const onset = complaint.includes('시작했어요') ? '어제 아침' : '어제';
+    if (complaint.includes('시작했어요')) assert.equal(input.answers['vomit-onset'], onset);
+    input.answers['vomit-onset'] ??= onset;
+    const counts = intakeQuestions(input).filter(slot => slot.id.startsWith('vomit-count'));
+    assert.deepEqual(counts.map(({period,answer,required}) => [period,answer,required]),
+      expected.map(([period,answer]) => [period,answer,true]), complaint);
+    assert.deepEqual(remaining(input).map(slot => slot.id), counts.filter(slot => !slot.answer).map(slot => slot.id));
+    for (const slot of counts) {
+      const answers = {...input.answers,...Object.fromEntries(counts.filter(count => !count.answer)
+        .map(count => [count.id,'모르겠어요']))};
+      delete answers[slot.id];
+      assert.throws(() => pages('/api/intakes',{method:'POST',body:{...input,answers}}), /후속 질문/);
+    }
+    for (const slot of remaining(input)) input.answers[slot.id] = '모르겠어요';
+    const corrected = counts.find(slot => slot.answer);
+    if (corrected) input.answers[corrected.id] = '4회';
+    const {id} = pages('/api/intakes',{method:'POST',body:input});
+    assert.deepEqual(readPagesDraft(id).timeline.filter(item => item.label.includes('몇 번')),
+      counts.map(slot => ({label:slot.label,
+        text:slot === corrected ? '4회 (보호자 정정)' : slot.answer || '미확인 (모르겠어요)'})));
+  }
+});
+
+test('이미 접수된 구토 합계는 원래 질문으로 읽고 새 접수에는 시점별 횟수가 필요하다', () => {
+  const input = intake('어제 새벽 3시에 토했고 5시에 또 구토했어요. 사료를 절반만 먹었어요.');
+  input.answers = {'vomit-onset':'어제','vomit-count':'2회',meal:'사료를 절반만 먹었어요'};
+  const saved = {...input,draft:{}};
+  assert.deepEqual(intakeQuestions(saved).filter(slot => slot.id.startsWith('vomit-count'))
+    .map(({id,answer}) => [id,answer]), [['vomit-count','2회']]);
+  assert.throws(() => pages('/api/intakes',{method:'POST',body:input}), /답변 형식/);
+});
