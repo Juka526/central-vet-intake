@@ -3526,3 +3526,62 @@ for (const [complaint, expected] of [
     }
   });
 }
+
+test('한 문장에 보고된 구토와 설사의 날짜별 횟수와 시작 시점을 따로 확인한다', () => {
+  const input = confirm(intake('토는 어제 두 번, 설사는 오늘 세 번 했어요. 밥은 평소대로 먹었어요.'));
+  const counts = intakeQuestions(input).filter(slot => slot.id.includes('-count'));
+  assert.deepEqual(counts.map(({label,answer}) => [label,answer]), [
+    ['어제 몇 번 토했나요?','2회'], ['오늘 설사가 몇 번 있었나요?','3회'],
+  ]);
+  assert.deepEqual(remaining(input).map(({id}) => id), ['vomit-onset','diarrhea-onset']);
+  for (const {id} of remaining(input)) input.answers[id] = '모르겠어요';
+  const savedAnswers = Object.fromEntries(Object.entries(input.answers).filter(([id]) => !id.startsWith('vomit-')));
+  const saved = {...input,draft:{},answers:savedAnswers};
+  assert.deepEqual(intakeQuestions(saved).filter(slot => slot.id.includes('-count'))
+    .map(({label,answer}) => [label,answer]), [['오늘 설사가 몇 번 있었나요?','3회']]);
+  assert.throws(() => pages('/api/intakes',{method:'POST',body:{...input,answers:savedAnswers}}), /후속 질문/);
+  for (const slot of counts.concat(intakeQuestions(input).filter(slot => slot.id.endsWith('-onset')))) {
+    const answers = {...input.answers};
+    delete answers[slot.id];
+    assert.throws(() => pages('/api/intakes',{method:'POST',body:{...input,answers}}), /후속 질문/);
+  }
+  const {id} = pages('/api/intakes',{method:'POST',body:input});
+  const {timeline} = readPagesDraft(id);
+  for (const {label,answer} of counts) assert.ok(timeline.some(item => item.label === label && item.text === answer));
+});
+
+test('날짜마다 나열한 두 증상의 네 횟수를 확인하고 한 건만 정정한다', () => {
+  const input = confirm(intake('구토와 설사 둘 다 어제부터 있었어요. 어제는 구토 두 번 설사 세 번이었고, 오늘은 구토 한 번 설사 두 번이었어요. 밥은 평소대로 먹었어요.'));
+  const counts = intakeQuestions(input).filter(slot => slot.id.includes('-count'));
+  assert.deepEqual(counts.map(({label,answer}) => [label,answer]), [
+    ['어제 몇 번 토했나요?','2회'], ['어제 설사가 몇 번 있었나요?','3회'],
+    ['오늘 몇 번 토했나요?','1회'], ['오늘 설사가 몇 번 있었나요?','2회'],
+  ]);
+  assert.equal(input.answers['vomit-onset'],'어제');
+  assert.equal(input.answers['diarrhea-onset'],'어제');
+  for (const {id} of counts) {
+    const answers = {...input.answers};
+    delete answers[id];
+    assert.throws(() => pages('/api/intakes',{method:'POST',body:{...input,answers}}), /후속 질문/);
+  }
+  input.answers[counts[1].id] = '4회';
+  assert.deepEqual(remaining(input), []);
+  const {id} = pages('/api/intakes',{method:'POST',body:input});
+  assert.deepEqual(readPagesDraft(id).timeline.filter(item => item.label.includes('몇 번')),
+    counts.map(({label,answer},index) => ({label,text:index === 1 ? '4회 (보호자 정정)' : answer})));
+});
+
+test('재진에서 날짜가 붙은 증상별 경과를 확인하고 관찰 횟수로 해석하지 않는다', () => {
+  const input = confirm(intake('구토는 어제 시작했어요. 설사는 오늘 시작했어요. 구토는 오후에 줄었고 설사는 밤에 심해졌어요. 밥은 평소대로 먹었어요.', {visitType:'return'}));
+  const slots = intakeQuestions(input);
+  const courses = slots.filter(slot => slot.id.includes('-course'));
+  assert.deepEqual(courses.map(({label,answer}) => [label,answer]), [
+    ['오후 구토 경과는 어떻게 달라졌나요?','줄었고'], ['밤 설사 경과는 어떻게 달라졌나요?','심해졌어요'],
+  ]);
+  assert.deepEqual(slots.filter(slot => slot.id.includes('-seen-')), []);
+  assert.deepEqual(slots.filter(slot => slot.id.includes('-count')).map(({id}) => id), ['vomit-count','diarrhea-count']);
+  for (const slot of remaining(input)) input.answers[slot.id] = '모르겠어요';
+  const {id} = pages('/api/intakes',{method:'POST',body:input});
+  const {timeline} = readPagesDraft(id);
+  for (const {label,answer} of courses) assert.ok(timeline.some(item => item.label === label && item.text === answer));
+});
