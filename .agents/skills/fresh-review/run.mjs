@@ -76,7 +76,7 @@ try {
   const done = join(directory, 'done');
   const command = 'cd ' + quote(directory) + ' && ' + quote(process.execPath) + ' ' +
     quote(reviewer) + ' ' + quote(directory) + '; code=$?; printf "%s" "$code" > ' + quote(done);
-  herdr('pane', 'run', session.root_pane.pane_id, command);
+  run('herdr', ['pane', 'run', session.root_pane.pane_id, command]);
   const end = Date.now() + 9 * 60 * 1000;
   while (!existsSync(done) && Date.now() < end) await new Promise(resolve => setTimeout(resolve, 2000));
   if (!existsSync(done) || readFileSync(done, 'utf8') !== '0') throw new Error('Fresh Codex review did not complete.');
@@ -93,7 +93,7 @@ try {
   }
 } finally {
   try {
-    if (tab) herdr('tab', 'close', tab);
+    if (tab) run('herdr', ['tab', 'close', tab]);
   } finally {
     if (checkedOut) git('worktree', 'remove', '--force', checkout);
     rmSync(directory, { recursive: true, force: true });
