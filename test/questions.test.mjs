@@ -3456,3 +3456,36 @@ test('악화 시점만 답하면 시작 시점을 한 번 되묻고 미확인으
   assert.ok(readPagesDraft(id).timeline.some(({label,text}) =>
     label === slot.label && text === '미확인 (모르겠어요)'));
 });
+
+test('쉼표로 이어진 구토 횟수는 마지막 관찰의 증상에 연결한다', () => {
+  const input = confirm(intake('어제 저녁에 한 번, 오늘 아침에 한 번, 방금 또 토했어요. 밥은 평소대로 먹었어요.'));
+  input.answers['vomit-onset'] = '어제 저녁';
+  const counts = intakeQuestions(input).filter(slot => slot.id.startsWith('vomit-count'));
+  assert.deepEqual(counts.map(({period,answer,required}) => [period,answer,required]), [
+    ['어제 저녁','1회',true], ['오늘 아침','1회',true], ['방금','',true],
+  ]);
+  assert.throws(() => pages('/api/intakes',{method:'POST',body:input}), /후속 질문/);
+  input.answers[counts[2].id] = '모르겠어요';
+  const {id} = pages('/api/intakes',{method:'POST',body:input});
+  assert.deepEqual(readPagesDraft(id).timeline.filter(item => item.label.includes('몇 번')), [
+    {label:counts[0].label,text:'1회'},{label:counts[1].label,text:'1회'},
+    {label:counts[2].label,text:'미확인 (모르겠어요)'},
+  ]);
+});
+
+test('밥을 반 먹고 물을 거의 마시지 않았다는 답을 개별 후보로 확인한다', () => {
+  const input = confirm(intake('어제부터 두 번 토했어요. 밥은 평소의 반을 먹고 물은 거의 안 마셨어요.'));
+  assert.equal(input.answers.meal, '밥은 평소의 반을 먹고');
+  assert.equal(input.answers.water, '물은 거의 안 마셨어요');
+  assert.deepEqual(remaining(input), []);
+  assert.ok(pages('/api/intakes',{method:'POST',body:input}).id);
+});
+
+test('병원에 가려는 의도를 가려움으로 읽지 않는다', () => {
+  const planned = intake('어제 두 번 토했어요. 오늘 구토 때문에 병원 가려고요.');
+  assert.ok(!intakeQuestions(planned).some(slot => slot.id.startsWith('skin-')));
+  const old = {...planned,draft:{},answers:{'skin-location':'오른쪽 귀'}};
+  assert.equal(intakeQuestions(old).find(slot => slot.id === 'skin-location').answer,'오른쪽 귀');
+  const itching = intake('피부가 가려워서 병원 가려고요.');
+  assert.ok(intakeQuestions(itching).some(slot => slot.id === 'skin-location'));
+});
