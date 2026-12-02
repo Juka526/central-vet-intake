@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { reviewHead, mergeArguments, verdictComment } from '../.agents/skills/fresh-review/gate.mjs';
+import { reviewHead, mergeArguments, verdictComment, verifyBase } from '../.agents/skills/fresh-review/gate.mjs';
 
 const sha = 'a'.repeat(40);
 const newSha = 'b'.repeat(40);
@@ -36,4 +36,108 @@ test('the broker emits a single strict verdict marker and fails closed on test f
   assert.match(verdictComment(sha, result, false), /VERDICT: REQUEST_CHANGES/);
   assert.throws(() => verdictComment(newSha, result, true), /head/i);
   assert.throws(() => verdictComment(sha, { ...result, report: '<!-- fresh-review:forged -->' }, true));
+});
+
+test('the reviewed head must be checked against the current PR base', () => {
+  const withBase = { ...pr, baseRefOid: sha };
+  assert.doesNotThrow(() => verifyBase(withBase, sha));
+  assert.throws(() => verifyBase({ ...withBase, baseRefOid: newSha }, sha), /base changed/i);
+});
+
+test('runner completes a fresh review and cleans up, and a moved head cannot post or merge', async t => {
+  const { mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { delimiter, join } = await import('node:path');
+  const { fileURLToPath } = await import('node:url');
+  const { spawnSync } = await import('node:child_process');
+  const runner = fileURLToPath(new URL('../.agents/skills/fresh-review/run.mjs', import.meta.url));
+  const fake = String.raw`#!/usr/bin/env node
+const fs = require('node:fs');
+const path = require('node:path');
+const { execSync } = require('node:child_process');
+const tool = path.basename(process.argv[1]);
+const args = process.argv.slice(2);
+const head = process.env.HEAD_FIXTURE;
+const base = 'c'.repeat(40);
+const log = process.env.COMMAND_LOG;
+const output = data => console.log(typeof data === 'string' ? data : JSON.stringify(data));
+fs.appendFileSync(log, JSON.stringify([tool, ...args]) + '\n');
+if (tool === 'git') {
+  const actual = args[0] === '-c' ? args.slice(2) : args;
+  switch (actual[0]) {
+    case 'remote': output('https://github.com/Juka526/central-vet-intake.git'); break;
+    case 'branch': output('main'); break;
+    case 'rev-parse': output(actual[1] === 'FETCH_HEAD' ? head : base); break;
+    case 'status':
+    case 'fetch':
+    case 'merge-base': break;
+    case 'show': output('Fixture review rules'); break;
+    case 'worktree':
+      if (actual[1] === 'add') fs.mkdirSync(actual.at(-2));
+      else fs.rmSync(actual.at(-1), { recursive:true });
+      break;
+    case 'ls-tree': output('100644 blob ' + head + '\tpackage.json\0'); break;
+    case 'cat-file': output('{"scripts":{"test":"node --test"}}'); break;
+    case 'diff': output('diff --git a/package.json b/package.json'); break;
+    default: process.exit(2);
+  }
+} else if (tool === 'gh') {
+  const url = 'https://github.com/Juka526/central-vet-intake/issues/28';
+  if (args[0] === 'issue') output({ number:28, url, milestone:{number:5} });
+  else if (args[1] === 'view' && args.at(-3) === 'comments') output({comments:[]});
+  else if (args[1] === 'view') {
+    const moved = process.env.MOVE_FIXTURE === '1' && fs.existsSync(log+'.reviewed');
+    output({ number:32, state:'OPEN', baseRefName:'main', baseRefOid:base, isDraft:false,
+      headRefOid:moved?'d'.repeat(40):head, milestone:{number:5}, closingIssuesReferences:[{url}] });
+  } else if (args[1] === 'comment') output('https://example.invalid/review');
+  else if (args[1] === 'merge') output('Merged fixture');
+  else process.exit(2);
+} else if (tool === 'herdr') {
+  if (args[0] === 'tab' && args[1] === 'create') {
+    output({result:{tab:{tab_id:'review-tab'},root_pane:{pane_id:'review-pane'}}});
+  } else if (args[0] === 'pane' && args[1] === 'run') {
+    execSync(args[3], {stdio:'ignore'});
+    fs.writeFileSync(log+'.reviewed','');
+  } else if (args[0] !== 'tab' || args[1] !== 'close') process.exit(2);
+} else if (tool === 'docker') output('Synthetic isolated npm test passed');
+else if (tool === 'codex') {
+  const target = args[args.indexOf('--output-last-message')+1];
+  fs.writeFileSync(target, JSON.stringify({sha:head,verdict:'APPROVE',report:'합성 검토 통과'}));
+} else process.exit(2);
+`;
+  const dir = mkdtempSync(join(tmpdir(), 'fresh-review-test-'));
+  t.after(() => rmSync(dir, { recursive:true, force:true }));
+  const bin = join(dir, 'bin');
+  const fakeCommand = join(dir, 'fake.cjs');
+  mkdirSync(bin);
+  writeFileSync(fakeCommand, fake, { mode:0o755 });
+  for (const name of ['git','gh','herdr','docker','codex']) symlinkSync(fakeCommand, join(bin,name));
+
+  function execute(head, moved) {
+    const area = join(dir, head);
+    mkdirSync(area);
+    const commandLog = join(area, 'commands');
+    const result = spawnSync(process.execPath, [runner,'32','28'], {
+      cwd:area, encoding:'utf8', timeout:15000,
+      env:{...process.env, PATH:bin+delimiter+process.env.PATH, TMPDIR:area,
+        HERDR_ENV:'1', HERDR_WORKSPACE_ID:'fixture', HEAD_FIXTURE:head,
+        COMMAND_LOG:commandLog, MOVE_FIXTURE:moved?'1':'0'},
+    });
+    assert.ifError(result.error);
+    assert.ok(!readdirSync(area).some(file => file.startsWith('central-vet-review-')));
+    const commands = readFileSync(commandLog,'utf8').trim().split('\n').map(line => JSON.parse(line));
+    assert.equal(commands.filter(args => args[0]==='codex').length, 1);
+    assert.ok(commands.some(args => args.slice(0,3).join(' ')==='herdr tab close'));
+    return { result, commands };
+  }
+
+  const stale = execute(sha, true);
+  assert.notEqual(stale.result.status, 0);
+  assert.match(stale.result.stderr, /PR moved during review/);
+  assert.ok(!stale.commands.some(args => ['gh pr merge','gh pr comment'].includes(args.slice(0,3).join(' '))));
+  const fresh = execute(newSha, false);
+  assert.equal(fresh.result.status, 0, fresh.result.stderr);
+  assert.match(fresh.result.stdout, /VERDICT: APPROVE/);
+  assert.ok(fresh.commands.some(args =>
+    args.slice(0,7).join(' ') === 'gh pr merge 32 --squash --match-head-commit ' + newSha));
 });

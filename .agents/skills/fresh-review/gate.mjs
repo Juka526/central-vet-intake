@@ -10,6 +10,12 @@ export function reviewHead(pr, issue) {
   return pr.headRefOid;
 }
 
+export function verifyBase(pr, base) {
+  if (!/^[a-f0-9]{40}$/.test(base) || pr.baseRefOid !== base) {
+    throw new Error('The PR base changed. Update the branch and obtain a fresh review.');
+  }
+}
+
 export function mergeArguments(pr, issue, approval) {
   const sha = reviewHead(pr, issue);
   if (approval.sha !== sha) throw new Error('PR head changed. Obtain a fresh review.');

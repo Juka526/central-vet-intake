@@ -12,8 +12,8 @@
 
 기존 하네스의 PR 게시·병합 규칙은 M 마일스톤에 적용합니다. 보호자 MCP 마일스톤은 별도 Herdr 워크플로를 사용합니다.
 
-- 같은 워크스페이스의 `plan-build` 탭에서는 이슈마다 최신 `origin/main`에서 별도 worktree와 브랜치를 만듭니다. 테스트를 먼저 작성하고 예상한 이유로 실패하는지 확인한 뒤 구현합니다. PR을 열고 번호를 `review-merge` 탭에 전달합니다.
-- `review-merge`의 main 체크아웃에서는 요청마다 [fresh-review](.agents/skills/fresh-review/SKILL.md)를 실행합니다. PR head마다 새 Codex가 검토합니다. 현재 head에 APPROVE가 있을 때만 `--squash --match-head-commit`으로 병합합니다. 검토한 SHA와 판정 코멘트 URL을 Herdr로 전달합니다.
+- 같은 워크스페이스의 `plan-build` 탭에서는 이슈마다 최신 `origin/main`에서 별도 worktree와 브랜치를 만듭니다. 테스트를 먼저 작성하고 예상한 이유로 실패하는지 확인한 뒤 구현합니다. PR을 열고 번호를 `review-merge` 탭에 전달합니다. 병합과 배포는 `plan-build` 역할에 포함되지 않습니다.
+- `review-merge`의 main 체크아웃에서는 요청마다 [fresh-review](.agents/skills/fresh-review/SKILL.md)를 실행합니다. PR head마다 새 Codex가 검토합니다. `review-merge` 자체는 코드를 수정하거나 리뷰 판정을 작성하지 않습니다. 현재 head에 APPROVE가 있을 때만 `--squash --match-head-commit`으로 병합합니다. 검토한 SHA와 판정 코멘트 URL을 Herdr로 전달합니다.
 - 배포가 승인되면 PR이 병합된 최신 main에서 실행합니다.
 - 문진 응답의 의미 판정은 `resolveQuestionAnswer`로, 제출 검증은 `validateIntake`로 처리합니다.
 - MCP 도구 목록을 고정합니다. 새 기능은 `expose: "feature"`로 등록합니다. 읽기 전용 도구에만 `readOnlyHint`를 붙이고, 삭제 도구에는 `destructiveHint`를 붙입니다.

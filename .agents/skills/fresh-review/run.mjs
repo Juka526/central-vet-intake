@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { mergeArguments, reviewHead, verdictComment } from './gate.mjs';
+import { mergeArguments, reviewHead, verdictComment, verifyBase } from './gate.mjs';
 
 const repo = 'Juka526/central-vet-intake';
 const [prNumber, issueNumber, mode] = process.argv.slice(2);
@@ -24,19 +24,28 @@ if (!['https://github.com/' + repo, 'git@github.com:' + repo, 'ssh://git@github.
 }
 const herdr = (...args) => JSON.parse(run('herdr', args)).result;
 const readPr = () => JSON.parse(gh('pr', 'view', prNumber, '--json',
-  'number,title,body,state,isDraft,baseRefName,headRefOid,milestone,closingIssuesReferences'));
+  'number,title,body,state,isDraft,baseRefName,baseRefOid,headRefOid,milestone,closingIssuesReferences'));
 const issue = JSON.parse(gh('issue', 'view', issueNumber, '--json', 'number,title,body,milestone,url'));
 const pr = readPr();
 const sha = reviewHead(pr, issue);
 const base = git('rev-parse', 'origin/main');
+verifyBase(pr, base);
 const trusted = path => git('show', base + ':' + path);
 const standards = [
   trusted('AGENTS.md'),
   trusted('.agents/skills/standards-spec-review/SKILL.md'),
 ].join('\n\n');
+const previousVerdicts = JSON.parse(gh('pr', 'view', prNumber, '--json', 'comments')).comments
+  .filter(item => /^<!-- fresh-review:[a-f0-9]{40} -->\nVERDICT: (?:APPROVE|REQUEST_CHANGES)$/m.test(item.body.split('\n').slice(0,2).join('\n')))
+  .slice(-1).map(item => item.body.slice(0, 12000)).join('');
 const reviewer = fileURLToPath(new URL('./review.mjs', import.meta.url));
 git('fetch', '--quiet', 'origin', 'refs/pull/' + prNumber + '/head');
 if (git('rev-parse', 'FETCH_HEAD') !== sha) throw new Error('The PR moved before review.');
+try {
+  git('merge-base', '--is-ancestor', base, sha);
+} catch {
+  throw new Error('The reviewed HEAD must contain current main. Update the PR and request a fresh review.');
+}
 
 const directory = mkdtempSync(join(tmpdir(), 'central-vet-review-'));
 const checkout = join(directory, 'candidate');
@@ -68,6 +77,7 @@ try {
     'Trusted standards:\n' + standards,
     'PR description:\n' + pr.title + '\n' + pr.body,
     'Originating issue:\n' + issue.title + '\n' + issue.body,
+    'Previous verdicts:\n' + previousVerdicts,
     'Pinned diff:\n' + diff,
   ].join('\n\n'));
   const session = herdr('tab', 'create', '--workspace', process.env.HERDR_WORKSPACE_ID, '--cwd', directory,
@@ -83,13 +93,17 @@ try {
   const verdict = JSON.parse(readFileSync(join(directory, 'verdict.json'), 'utf8'));
   const { testsPassed } = JSON.parse(readFileSync(join(directory, 'test-result.json'), 'utf8'));
   const comment = verdictComment(sha, verdict, testsPassed === true);
-  if (reviewHead(readPr(), issue) !== sha) throw new Error('The PR moved during review. Start a fresh reviewer.');
+  const reviewed = readPr();
+  verifyBase(reviewed, base);
+  if (reviewHead(reviewed, issue) !== sha) throw new Error('The PR moved during review. Start a fresh reviewer.');
   const bodyFile = join(directory, 'comment.md');
   writeFileSync(bodyFile, comment);
   const url = gh('pr', 'comment', prNumber, '--body-file', bodyFile);
   console.log('SHA=' + sha + '\n' + url + '\n' + comment.split('\n')[1]);
   if (!mode && testsPassed === true && verdict.verdict === 'APPROVE') {
-    console.log(gh(...mergeArguments(readPr(), issue, verdict)));
+    const current = readPr();
+    verifyBase(current, base);
+    console.log(gh(...mergeArguments(current, issue, verdict)));
   }
 } finally {
   try {
