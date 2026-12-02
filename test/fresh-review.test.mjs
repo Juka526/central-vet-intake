@@ -4,15 +4,17 @@ import { reviewHead, mergeArguments, verdictComment } from '../.agents/skills/fr
 
 const sha = 'a'.repeat(40);
 const newSha = 'b'.repeat(40);
+const url = 'https://github.com/Juka526/central-vet-intake/issues/28';
 const pr = { number: 32, baseRefName: 'main', headRefOid: sha, state: 'OPEN',
-  milestone: { number: 5 }, closingIssuesReferences: [{ number: 28 }] };
-const issue = { number: 28, milestone: { number: 5 } };
+  milestone: { number: 5 }, closingIssuesReferences: [{ number: 28, url }] };
+const issue = { number: 28, url, milestone: { number: 5 } };
 
 test('only open MCP milestone PRs linked to an MCP issue can enter the gate', () => {
   assert.equal(reviewHead(pr, issue), sha);
   for (const patch of [{ state: 'MERGED' }, { baseRefName: 'other' },
     { milestone: { number: 2 } }, { closingIssuesReferences: [{ number: 5 }] },
-    { closingIssuesReferences: [{ number: 28 }, { number: 5 }] }, { headRefOid: 'main' }]) {
+    { closingIssuesReferences: [{ number: 28, url }, { number: 5 }] },
+    { closingIssuesReferences: [{ number: 28, url: 'https://github.com/other/repo/issues/28' }] }, { headRefOid: 'main' }]) {
     assert.throws(() => reviewHead({ ...pr, ...patch }, issue));
   }
   assert.throws(() => reviewHead(pr, { ...issue, milestone: { number: 2 } }));

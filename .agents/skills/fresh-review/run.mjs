@@ -16,10 +16,16 @@ const run = (command, args, options = {}) => execFileSync(command, args, {
 }).trim();
 const git = (...args) => run('git', args);
 const gh = (...args) => run('gh', [...args, '--repo', repo]);
+const origin = git('remote', 'get-url', 'origin').replace(/\.git$/, '');
+if (!['https://github.com/' + repo, 'git@github.com:' + repo, 'ssh://git@github.com/' + repo].includes(origin) ||
+    git('branch', '--show-current') !== 'main' || git('status', '--porcelain') ||
+    git('rev-parse', 'HEAD') !== git('rev-parse', 'origin/main')) {
+  throw new Error('Run from the clean destination repository main checkout.');
+}
 const herdr = (...args) => JSON.parse(run('herdr', args)).result;
 const readPr = () => JSON.parse(gh('pr', 'view', prNumber, '--json',
   'number,title,body,state,isDraft,baseRefName,headRefOid,milestone,closingIssuesReferences'));
-const issue = JSON.parse(gh('issue', 'view', issueNumber, '--json', 'number,title,body,milestone'));
+const issue = JSON.parse(gh('issue', 'view', issueNumber, '--json', 'number,title,body,milestone,url'));
 const pr = readPr();
 const sha = reviewHead(pr, issue);
 const base = git('rev-parse', 'origin/main');

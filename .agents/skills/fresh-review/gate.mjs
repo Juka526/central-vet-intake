@@ -3,7 +3,7 @@ const milestone = 5;
 export function reviewHead(pr, issue) {
   if (pr.state !== 'OPEN' || pr.baseRefName !== 'main' ||
       pr.milestone?.number !== milestone || issue.milestone?.number !== milestone ||
-      pr.closingIssuesReferences?.length !== 1 || pr.closingIssuesReferences[0].number !== issue.number) {
+      pr.closingIssuesReferences?.length !== 1 || pr.closingIssuesReferences[0].url !== issue.url) {
     throw new Error('Expected an open MCP milestone PR targeting main and closing one MCP milestone issue.');
   }
   if (!/^[a-f0-9]{40}$/.test(pr.headRefOid)) throw new Error('Missing exact PR head SHA.');
