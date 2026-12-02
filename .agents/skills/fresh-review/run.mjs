@@ -44,8 +44,11 @@ let tab;
 let checkedOut = false;
 const quote = value => "'" + value.replaceAll("'", "'\\''") + "'";
 try {
-  git('worktree', 'add', '--quiet', '--detach', checkout, sha);
+  git('-c', 'core.hooksPath=/dev/null', 'worktree', 'add', '--quiet', '--detach', '--no-checkout', checkout, sha);
   checkedOut = true;
+  // Materialize the commit without host checkout hooks or smudge filters.
+  const archive = execFileSync('git', ['archive', sha], { timeout: 60000, maxBuffer: 64 * 1024 * 1024 });
+  execFileSync('tar', ['-xf', '-', '-C', checkout], { input: archive, timeout: 60000 });
   const diff = git('diff', '--no-ext-diff', base + '...'+sha);
   if (!diff) throw new Error('The reviewed diff is empty.');
   writeFileSync(join(directory, 'brief.txt'), [
@@ -55,7 +58,7 @@ try {
     'Originating issue:\n' + issue.title + '\n' + issue.body,
     'Pinned diff:\n' + diff,
   ].join('\n\n'));
-  const session = herdr('tab', 'create', '--workspace', process.env.HERDR_WORKSPACE_ID, '--cwd', checkout,
+  const session = herdr('tab', 'create', '--workspace', process.env.HERDR_WORKSPACE_ID, '--cwd', directory,
     '--label', 'review-' + prNumber + '-' + sha.slice(0, 7), '--no-focus');
   tab = session.tab.tab_id;
   const done = join(directory, 'done');
@@ -80,7 +83,7 @@ try {
   try {
     if (tab) herdr('tab', 'close', tab);
   } finally {
-    if (checkedOut) git('worktree', 'remove', checkout);
+    if (checkedOut) git('worktree', 'remove', '--force', checkout);
     rmSync(directory, { recursive: true, force: true });
   }
 }
