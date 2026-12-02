@@ -515,6 +515,31 @@ async function run() {
     assert.ok(clockHpi.includes('어제 새벽 3시 몇 번 토했나요? 1회'));
     assert.ok(clockHpi.includes('어제 5시 몇 번 토했나요? 미확인 (모르겠어요)'));
 
+    await page.reload();
+    await startLeo();
+    await page.locator('#complaint').fill('어제 아침 두 번 토했고 저녁에 한 번 토했어요. 그 사이에도 토했어요. 밥은 반만 먹었어요.');
+    await action('next');
+    await action('confirm-candidates');
+    await action('next');
+    await page.getByLabel('그 사이 몇 번 토했나요?', {exact:true}).fill('3회');
+    await action('save-answer');
+    await action('next');
+    const onset = page.getByLabel('처음 토한 때가 언제였나요?', {exact:true});
+    for (let attempt = 0; attempt < 2; attempt++) {
+      await onset.fill('어제부터 더 심해졌어요');
+      await action('save-answer');
+    }
+    await action('next');
+    await submit();
+    await openReview();
+    const intervalHpi = await page.locator('#review-hpi').inputValue();
+    for (const line of [
+      '어제 아침 몇 번 토했나요? 2회',
+      '어제 저녁 몇 번 토했나요? 1회',
+      '그 사이 몇 번 토했나요? 3회',
+      '처음 토한 때가 언제였나요? 미확인 (모르겠어요)',
+    ]) assert.ok(intervalHpi.includes(line), line);
+
     for (const confirmWater of [true, false]) {
       await page.reload();
       await startLeo();

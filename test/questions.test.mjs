@@ -3411,3 +3411,48 @@ test('이미 접수된 구토 합계는 원래 질문으로 읽고 새 접수에
     .map(({id,answer}) => [id,answer]), [['vomit-count','2회']]);
   assert.throws(() => pages('/api/intakes',{method:'POST',body:input}), /답변 형식/);
 });
+
+test('두 구토 시점 사이에 관찰한 구토도 별도로 횟수를 확인한다', () => {
+  const input = confirm(intake('어제 아침 두 번 토했고 저녁에 한 번 토했어요. 그 사이에도 토했어요. 밥은 반만 먹었어요.'));
+  input.answers['vomit-onset'] = '어제 아침';
+  const counts = intakeQuestions(input).filter(slot => slot.id.startsWith('vomit-count'));
+  assert.deepEqual(counts.map(({period,answer,required}) => [period,answer,required]), [
+    ['어제 아침','2회',true], ['어제 저녁','1회',true], ['그 사이','',true],
+  ]);
+  assert.deepEqual(remaining(input).map(slot => slot.id), [counts[2].id]);
+  assert.throws(() => pages('/api/intakes',{method:'POST',body:input}), /후속 질문/);
+  const intervalSeen = intakeQuestions(input).find(slot => slot.id.startsWith('vomit-seen-') &&
+    slot.candidate.value === '그 사이');
+  const saved = {...input,draft:{},answers:{...input.answers}};
+  delete saved.answers[intervalSeen.id];
+  assert.deepEqual(intakeQuestions(saved).filter(slot => slot.id.startsWith('vomit-count'))
+    .map(({period,answer}) => [period,answer]), [['어제 아침','2회'], ['어제 저녁','1회']]);
+  assert.deepEqual(resolveQuestionAnswer('3회',false,false,counts[2]), {answer:'3회',clarify:false});
+  input.answers[counts[2].id] = '모르겠어요';
+  const {id} = pages('/api/intakes',{method:'POST',body:input});
+  assert.deepEqual(readPagesDraft(id).timeline.filter(item => item.label.includes('몇 번')), [
+    {label:counts[0].label,text:'2회'},
+    {label:counts[1].label,text:'1회'},
+    {label:counts[2].label,text:'미확인 (모르겠어요)'},
+  ]);
+});
+
+test('악화 시점만 답하면 시작 시점을 한 번 되묻고 미확인으로 남긴다', () => {
+  const input = confirm(intake('두 번 토했어요. 밥은 반만 먹었어요.'));
+  const [slot] = remaining(input);
+  assert.deepEqual(remaining(input).map(({id}) => id), ['vomit-onset']);
+  const answer = '어제부터 더 심해졌어요';
+  assert.deepEqual(resolveQuestionAnswer(answer,false,false,slot), {answer:'',clarify:true});
+  const resolved = resolveQuestionAnswer(answer,true,false,slot);
+  assert.deepEqual(resolved, {answer:'모르겠어요',clarify:false});
+  const sameDay = '어제 처음 토했고 어제 더 심해졌어요';
+  assert.deepEqual(resolveQuestionAnswer(sameDay,false,false,slot), {answer:sameDay,clarify:false});
+  assert.deepEqual(resolveQuestionAnswer('어제부터 토했어요',false,false,slot),
+    {answer:'어제부터 토했어요',clarify:false});
+  input.answers[slot.id] = answer;
+  assert.throws(() => pages('/api/intakes',{method:'POST',body:input}), /후속 질문/);
+  input.answers[slot.id] = resolved.answer;
+  const {id} = pages('/api/intakes',{method:'POST',body:input});
+  assert.ok(readPagesDraft(id).timeline.some(({label,text}) =>
+    label === slot.label && text === '미확인 (모르겠어요)'));
+});
