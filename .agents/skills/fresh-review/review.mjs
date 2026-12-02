@@ -12,6 +12,7 @@ const schema = {
 writeFileSync(join(directory, 'schema.json'), JSON.stringify(schema));
 
 // The test container has no network or credentials and receives only a read-only checkout.
+// The disposable tmpfs runs the synthetic command fixtures used by the runner tests.
 const checkout = join(directory, 'candidate');
 const isolatedTest = `set -eu
 if touch /source/.fresh-review-write-check 2>/dev/null; then
@@ -26,7 +27,7 @@ done
 exec npm test`;
 const test = spawnSync('docker', [
   'run', '--rm', '--pull=never', '--network=none', '--read-only', '--cap-drop=ALL',
-  '--security-opt=no-new-privileges', '--tmpfs=/tmp:rw,nosuid,nodev', '--env=HOME=/tmp',
+  '--security-opt=no-new-privileges', '--tmpfs=/tmp:rw,exec,nosuid,nodev', '--env=HOME=/tmp',
   '--user=node', '--mount', 'type=bind,source=' + checkout + ',target=/source,readonly',
   '--workdir=/source', 'node:22-bookworm-slim', 'sh', '-c', isolatedTest,
 ], { encoding: 'utf8', timeout: 120000, maxBuffer: 3000000 });

@@ -45,7 +45,7 @@ test('the reviewed head must be checked against the current PR base', () => {
 });
 
 test('runner completes a fresh review and cleans up, and a moved head cannot post or merge', async t => {
-  const { mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } = await import('node:fs');
+  const { existsSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } = await import('node:fs');
   const { tmpdir } = await import('node:os');
   const { delimiter, join } = await import('node:path');
   const { fileURLToPath } = await import('node:url');
@@ -125,6 +125,7 @@ else if (tool === 'codex') {
     });
     assert.ifError(result.error);
     assert.ok(!readdirSync(area).some(file => file.startsWith('central-vet-review-')));
+    assert.ok(existsSync(commandLog), result.stderr || 'No command log was created');
     const commands = readFileSync(commandLog,'utf8').trim().split('\n').map(line => JSON.parse(line));
     assert.equal(commands.filter(args => args[0]==='codex').length, 1);
     assert.ok(commands.some(args => args.slice(0,3).join(' ')==='herdr tab close'));
