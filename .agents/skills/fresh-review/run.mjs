@@ -1,7 +1,7 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { mergeArguments, reviewHead, verdictComment } from './gate.mjs';
 
@@ -46,9 +46,21 @@ const quote = value => "'" + value.replaceAll("'", "'\\''") + "'";
 try {
   git('-c', 'core.hooksPath=/dev/null', 'worktree', 'add', '--quiet', '--detach', '--no-checkout', checkout, sha);
   checkedOut = true;
-  // Materialize the commit without host checkout hooks or smudge filters.
-  const archive = execFileSync('git', ['archive', sha], { timeout: 60000, maxBuffer: 64 * 1024 * 1024 });
-  execFileSync('tar', ['-xf', '-', '-C', checkout], { input: archive, timeout: 60000 });
+  // Materialize the committed blobs without host checkout hooks, filters or export attributes.
+  const entries = git('ls-tree', '-r', '-z', sha).split('\0').filter(Boolean);
+  for (const entry of entries) {
+    const separator = entry.indexOf('\t');
+    const [mode, type, object] = entry.slice(0, separator).split(' ');
+    const file = entry.slice(separator + 1);
+    if (type !== 'blob' || !['100644', '100755'].includes(mode) ||
+        file.split('/').some(part => !part || ['.', '..', '.git'].includes(part.toLowerCase()))) {
+      throw new Error('Cannot materialize this path safely for isolated tests: ' + file);
+    }
+    const destination = join(checkout, file);
+    mkdirSync(dirname(destination), { recursive: true });
+    const blob = execFileSync('git', ['cat-file', 'blob', object], { timeout: 10000, maxBuffer: 64 * 1024 * 1024 });
+    writeFileSync(destination, blob, { flag: 'wx', mode: mode === '100755' ? 0o755 : 0o644 });
+  }
   const diff = git('diff', '--no-ext-diff', base + '...'+sha);
   if (!diff) throw new Error('The reviewed diff is empty.');
   writeFileSync(join(directory, 'brief.txt'), [
