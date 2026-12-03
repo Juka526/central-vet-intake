@@ -45,9 +45,9 @@ const review = spawnSync('codex', [
   '--ask-for-approval', 'never', 'exec', '--ephemeral', '--ignore-user-config', '--ignore-rules',
   '--sandbox', 'read-only', '--disable', 'shell_tool', '--disable', 'hooks',
   '--disable', 'multi_agent', '--disable', 'multi_agent_v2',
-  '--skip-git-repo-check', '--cd', directory, '--output-schema', join(directory, 'schema.json'),
+  '--skip-git-repo-check', '-c', 'project_doc_max_bytes=0', '--cd', checkout, '--output-schema', join(directory, 'schema.json'),
   '--output-last-message', join(directory, 'verdict.json'), '-',
 ], { input: instructions + '\n\n' + brief + '\n\nIsolated npm test: ' +
   (testsPassed ? 'PASS' : 'FAIL') + '\n' + testOutput.slice(0,1500) + '\n...\n' + testOutput.slice(-12500),
-  cwd: directory, stdio: ['pipe', 'inherit', 'inherit'], timeout: 360000 });
+  cwd: checkout, stdio: ['pipe', 'inherit', 'inherit'], timeout: 360000 });
 if (review.status !== 0) process.exitCode = 1;

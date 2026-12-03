@@ -101,6 +101,8 @@ if (tool === 'git') {
   } else if (args[0] !== 'tab' || args[1] !== 'close') process.exit(2);
 } else if (tool === 'docker') output('Synthetic isolated npm test passed');
 else if (tool === 'codex') {
+  if (process.cwd() !== fs.realpathSync(args[args.indexOf('--cd')+1]) || !process.cwd().endsWith('/candidate') ||
+      !args.includes('project_doc_max_bytes=0')) process.exit(2);
   const target = args[args.indexOf('--output-last-message')+1];
   fs.writeFileSync(target, JSON.stringify({sha:head,verdict:'APPROVE',report:'합성 검토 통과'}));
 } else process.exit(2);
