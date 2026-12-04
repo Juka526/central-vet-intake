@@ -44,7 +44,7 @@ test('the reviewed head must be checked against the current PR base', () => {
   assert.throws(() => verifyBase({ ...withBase, baseRefOid: newSha }, sha), /base changed/i);
 });
 
-test('runner completes a fresh review and cleans up, and a moved head cannot post or merge', async t => {
+test('runner merges the latest approval and blocks moved heads, later change requests, and overlapping reviews', async t => {
   const { existsSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } = await import('node:fs');
   const { tmpdir } = await import('node:os');
   const { delimiter, join } = await import('node:path');
@@ -67,7 +67,8 @@ if (tool === 'git') {
   switch (actual[0]) {
     case 'remote': output('https://github.com/Juka526/central-vet-intake.git'); break;
     case 'branch': output('main'); break;
-    case 'rev-parse': output(actual[1] === 'FETCH_HEAD' ? head : base); break;
+    case 'rev-parse': output(actual[1] === '--path-format=absolute' ? process.cwd() :
+      actual[1] === 'FETCH_HEAD' ? head : base); break;
     case 'status':
     case 'fetch':
     case 'merge-base': break;
@@ -83,13 +84,26 @@ if (tool === 'git') {
   }
 } else if (tool === 'gh') {
   const url = 'https://github.com/Juka526/central-vet-intake/issues/28';
-  if (args[0] === 'issue') output({ number:28, url, milestone:{number:5} });
+  const reviewUrl = 'https://example.invalid/review';
+  if (args[0] === 'api' && args[1] === 'user') output('review-broker');
+  else if (args[0] === 'issue') output({ number:28, url, milestone:{number:5} });
   else if (args[1] === 'view' && args.at(-3) === 'comments') output({comments:[]});
   else if (args[1] === 'view') {
     const moved = process.env.MOVE_FIXTURE === '1' && fs.existsSync(log+'.reviewed');
+    const comments = [];
+    if (args.at(-3).endsWith(',comments')) {
+      const body = fs.readFileSync(log+'.comment', 'utf8');
+      comments.push({url:reviewUrl,body,author:{login:'review-broker'}});
+      if (process.env.LATER_VERDICT === '1') comments.push({
+        url:reviewUrl+'-later',body:body.replace('VERDICT: APPROVE','VERDICT: REQUEST_CHANGES'),author:{login:'review-broker'},
+      });
+    }
     output({ number:32, state:'OPEN', baseRefName:'main', baseRefOid:base, isDraft:false,
-      headRefOid:moved?'d'.repeat(40):head, milestone:{number:5}, closingIssuesReferences:[{url}] });
-  } else if (args[1] === 'comment') output('https://example.invalid/review');
+      headRefOid:moved?'d'.repeat(40):head, milestone:{number:5}, closingIssuesReferences:[{url}], comments });
+  } else if (args[1] === 'comment') {
+    fs.copyFileSync(args[args.indexOf('--body-file')+1],log+'.comment');
+    output(reviewUrl);
+  }
   else if (args[1] === 'merge') output('Merged fixture');
   else process.exit(2);
 } else if (tool === 'herdr') {
@@ -115,32 +129,43 @@ else if (tool === 'codex') {
   writeFileSync(fakeCommand, fake, { mode:0o755 });
   for (const name of ['git','gh','herdr','docker','codex']) symlinkSync(fakeCommand, join(bin,name));
 
-  function execute(head, moved) {
-    const area = join(dir, head);
+  function execute(name, head, { moved, later, locked } = {}) {
+    const area = join(dir, name);
     mkdirSync(area);
+    const lock = join(area, 'fresh-review-pr-32.lock');
+    if (locked) mkdirSync(lock);
     const commandLog = join(area, 'commands');
     const result = spawnSync(process.execPath, [runner,'32','28'], {
-      cwd:area, encoding:'utf8', timeout:15000,
+      cwd:area, encoding:'utf8', timeout:30000,
       env:{...process.env, PATH:bin+delimiter+process.env.PATH, TMPDIR:area,
         HERDR_ENV:'1', HERDR_WORKSPACE_ID:'fixture', HEAD_FIXTURE:head,
-        COMMAND_LOG:commandLog, MOVE_FIXTURE:moved?'1':'0'},
+        COMMAND_LOG:commandLog, MOVE_FIXTURE:moved?'1':'0', LATER_VERDICT:later?'1':'0'},
     });
     assert.ifError(result.error);
     assert.ok(!readdirSync(area).some(file => file.startsWith('central-vet-review-')));
     assert.ok(existsSync(commandLog), result.stderr || 'No command log was created');
     const commands = readFileSync(commandLog,'utf8').trim().split('\n').map(line => JSON.parse(line));
-    assert.equal(commands.filter(args => args[0]==='codex').length, 1);
-    assert.ok(commands.some(args => args.slice(0,3).join(' ')==='herdr tab close'));
+    assert.equal(commands.filter(args => args[0]==='codex').length, locked ? 0 : 1, result.stderr);
+    assert.equal(commands.some(args => args.slice(0,3).join(' ')==='herdr tab close'), !locked);
+    assert.equal(existsSync(lock), Boolean(locked));
     return { result, commands };
   }
 
-  const stale = execute(sha, true);
+  const stale = execute('stale', sha, { moved:true });
   assert.notEqual(stale.result.status, 0);
   assert.match(stale.result.stderr, /PR moved during review/);
   assert.ok(!stale.commands.some(args => ['gh pr merge','gh pr comment'].includes(args.slice(0,3).join(' '))));
-  const fresh = execute(newSha, false);
+  const fresh = execute('fresh', newSha);
   assert.equal(fresh.result.status, 0, fresh.result.stderr);
   assert.match(fresh.result.stdout, /VERDICT: APPROVE/);
   assert.ok(fresh.commands.some(args =>
     args.slice(0,7).join(' ') === 'gh pr merge 32 --squash --match-head-commit ' + newSha));
+  const superseded = execute('superseded', newSha, { later:true });
+  assert.notEqual(superseded.result.status, 0);
+  assert.match(superseded.result.stderr, /latest exact-head verdict/);
+  assert.ok(!superseded.commands.some(args => args.slice(0,3).join(' ')==='gh pr merge'));
+  const concurrent = execute('concurrent', newSha, { locked:true });
+  assert.notEqual(concurrent.result.status, 0);
+  assert.match(concurrent.result.stderr, /already active for PR #32/);
+  assert.ok(!concurrent.commands.some(args => ['herdr tab create','gh pr comment','gh pr merge'].includes(args.slice(0,3).join(' '))));
 });

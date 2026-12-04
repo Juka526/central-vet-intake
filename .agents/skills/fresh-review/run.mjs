@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -23,8 +23,9 @@ if (!['https://github.com/' + repo, 'git@github.com:' + repo, 'ssh://git@github.
   throw new Error('Run from the clean destination repository main checkout.');
 }
 const herdr = (...args) => JSON.parse(run('herdr', args)).result;
-const readPr = () => JSON.parse(gh('pr', 'view', prNumber, '--json',
-  'number,title,body,state,isDraft,baseRefName,baseRefOid,headRefOid,milestone,closingIssuesReferences'));
+const readPr = (includeComments = false) => JSON.parse(gh('pr', 'view', prNumber, '--json',
+  'number,title,body,state,isDraft,baseRefName,baseRefOid,headRefOid,milestone,closingIssuesReferences' +
+  (includeComments ? ',comments' : '')));
 const issue = JSON.parse(gh('issue', 'view', issueNumber, '--json', 'number,title,body,milestone,url'));
 const pr = readPr();
 const sha = reviewHead(pr, issue);
@@ -51,8 +52,18 @@ const directory = mkdtempSync(join(tmpdir(), 'central-vet-review-'));
 const checkout = join(directory, 'candidate');
 let tab;
 let checkedOut = false;
+let lock;
 const quote = value => "'" + value.replaceAll("'", "'\\''") + "'";
 try {
+  const lockPath = join(git('rev-parse', '--path-format=absolute', '--git-common-dir'), 'fresh-review-pr-' + pr.number + '.lock');
+  try {
+    mkdirSync(lockPath, { mode: 0o700 });
+  } catch (error) {
+    if (error.code === 'EEXIST') throw new Error('A review is already active for PR #' + pr.number + '.');
+    throw error;
+  }
+  lock = lockPath;
+
   git('-c', 'core.hooksPath=/dev/null', 'worktree', 'add', '--quiet', '--detach', '--no-checkout', checkout, sha);
   checkedOut = true;
   // Materialize the committed blobs without host checkout hooks, filters or export attributes.
@@ -101,15 +112,29 @@ try {
   const url = gh('pr', 'comment', prNumber, '--body-file', bodyFile);
   console.log('SHA=' + sha + '\n' + url + '\n' + comment.split('\n')[1]);
   if (!mode && testsPassed === true && verdict.verdict === 'APPROVE') {
-    const current = readPr();
+    const actor = run('gh', ['api', 'user', '--jq', '.login']);
+    const current = readPr(true);
     verifyBase(current, base);
+    const latest = current.comments.findLast(item => {
+      const [marker, decision] = item.body.split('\n');
+      return marker === '<!-- fresh-review:' + sha + ' -->' &&
+        ['VERDICT: APPROVE', 'VERDICT: REQUEST_CHANGES'].includes(decision);
+    });
+    if (!actor || latest?.url !== url || latest.author?.login !== actor ||
+        latest.body.trimEnd() !== comment.trimEnd()) {
+      throw new Error('The latest exact-head verdict is no longer this run’s recorded APPROVE.');
+    }
     console.log(gh(...mergeArguments(current, issue, verdict)));
   }
 } finally {
   try {
     if (tab) run('herdr', ['tab', 'close', tab]);
   } finally {
-    if (checkedOut) git('worktree', 'remove', '--force', checkout);
-    rmSync(directory, { recursive: true, force: true });
+    try {
+      if (checkedOut) git('worktree', 'remove', '--force', checkout);
+      rmSync(directory, { recursive: true, force: true });
+    } finally {
+      if (lock) rmdirSync(lock);
+    }
   }
 }
