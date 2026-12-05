@@ -4,6 +4,7 @@ import { pathToFileURL } from 'node:url';
 import { privateAudio } from './audio-store.mjs';
 import { firestoreVisits } from './visits-store.mjs';
 import { createVisitsHandler } from './visits.mjs';
+import { createMcpHandler, mcpPath } from './mcp.mjs';
 
 let cachedToken;
 async function metadataToken() {
@@ -54,7 +55,7 @@ export async function checkStorage({ project, bucket, token, firestoreOrigin = '
   return { ok: true, firestore: true, storage: true };
 }
 
-export function makeServer(probe, visits) {
+export function makeServer(probe, visits, mcp) {
   return createServer(async (req, res) => {
     let status = 404;
     let body = { error: 'Resource not found' };
@@ -84,6 +85,16 @@ export function makeServer(probe, visits) {
         body = { error: error.status ? error.message : '클라우드 저장소에 연결하지 못했습니다. 입력을 유지한 상태로 다시 시도해 주세요.' };
       }
     }
+    if (mcp && path === mcpPath) {
+      try {
+        const reply = await mcp(req);
+        status = reply.status ?? 200;
+        body = reply.body;
+      } catch {
+        status = 503;
+        body = { error: 'MCP temporarily unavailable' };
+      }
+    }
     res.writeHead(status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
     res.end(JSON.stringify(body));
   });
@@ -93,13 +104,20 @@ if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) 
   // Cloud Run IAM enforces roles/run.invoker before a request reaches this container.
   const project = process.env.GCP_PROJECT_ID;
   const bucket = process.env.INTAKE_BUCKET;
+  const store = firestoreVisits({ project, token: metadataToken });
   const visits = createVisitsHandler({
-    store: firestoreVisits({ project, token: metadataToken }),
+    store,
     audio: privateAudio({ bucket, token: metadataToken }),
     cleanupSubject: process.env.AUDIO_CLEANUP_SUBJECT,
     cleanupAudience: process.env.AUDIO_CLEANUP_AUDIENCE,
     audioVetSubjects: new Set((process.env.AUDIO_VET_SUBJECTS ?? '').split(',').map(subject => subject.trim()).filter(Boolean)),
   });
+  const audience = process.env.MCP_GUARDIAN_AUDIENCE;
+  const verificationJwk = process.env.MCP_GUARDIAN_PUBLIC_JWK;
+  const mcp = audience && verificationJwk ? createMcpHandler({
+    audience, store, verificationKey: await crypto.subtle.importKey('jwk', JSON.parse(verificationJwk),
+      { name:'ECDSA', namedCurve:'P-256' }, false, ['verify']),
+  }) : undefined;
   makeServer(async () => checkStorage({ project, bucket,
-    token: await metadataToken() }), visits).listen(Number(process.env.PORT || 8080), '0.0.0.0');
+    token: await metadataToken() }), visits, mcp).listen(Number(process.env.PORT || 8080), '0.0.0.0');
 }
