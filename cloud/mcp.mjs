@@ -6,10 +6,11 @@ export const mcpPath = '/internal/mcp';
 const protocolVersion = '2025-03-26';
 
 export function createMcpHandler({ verificationKey, audience, now = Date.now, store, tools = [] }) {
+  const unauthorized = { status:401, body:{error:'Guardian grant required'} };
   return async function mcp(req) {
     if (req.method !== 'POST') return { status:405, body:{error:'POST required'} };
     const guardian = await verifyGuardianGrant(req.headers[guardianGrantHeader], verificationKey, {audience,now});
-    if (!guardian) return { status:401, body:{error:'Guardian grant required'} };
+    if (!guardian) return unauthorized;
 
     let message;
     try {
@@ -18,6 +19,7 @@ export function createMcpHandler({ verificationKey, audience, now = Date.now, st
       if (error.status !== 400) return {status:error.status ?? 400,body:{error:'Invalid request body'}};
       return { body:{jsonrpc:'2.0',id:null,error:{code:-32700,message:'Parse error'}} };
     }
+    if (now() >= guardian.expiresAt) return unauthorized;
     const { id, method, params } = message;
     const validId = id === undefined || typeof id === 'string' || Number.isSafeInteger(id);
     const error = (code, reason) => ({ body:{jsonrpc:'2.0',id:validId ? id ?? null : null,error:{code,message:reason}} });

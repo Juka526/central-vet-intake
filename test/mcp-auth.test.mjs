@@ -11,6 +11,7 @@ const other = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-25
 const subject = { provider:'google', sub:'synthetic-guardian', scopes:['mcp:read'] };
 const audience = 'https://intake.synthetic.invalid/internal/mcp';
 const now = () => 1_800_000_000_000;
+const verifiedSubject = { ...subject, expiresAt:now()+60_000 };
 const rpc = (method, params, id = 1) => ({ jsonrpc:'2.0', method, params, id });
 async function token(identity = subject) {
   return issueGuardianGrant(keys.privateKey, { identity, audience, now });
@@ -30,7 +31,7 @@ function workerRequest() {
 
 test('grants are expiring, audience-bound, and signed by the Worker key', async () => {
   const grant = await token();
-  assert.deepEqual(await verifyGuardianGrant(grant, keys.publicKey, {audience,now}), subject);
+  assert.deepEqual(await verifyGuardianGrant(grant, keys.publicKey, {audience,now}), verifiedSubject);
   assert.equal(await verifyGuardianGrant(grant, keys.publicKey, {audience,now:()=>now()+60_000}), null);
   assert.equal(await verifyGuardianGrant(grant, keys.publicKey, {audience,now:()=>now()-1000}), null);
   assert.equal(await verifyGuardianGrant(grant, keys.publicKey, {audience:'https://different.invalid',now}), null);
@@ -48,7 +49,7 @@ test('Worker rejects unauthenticated requests and rebuilds the upstream header a
     assert.equal(url, audience);
     assert.equal(init.redirect, 'manual');
     assert.deepEqual([...init.headers.keys()], ['content-type','x-central-vet-guardian']);
-    assert.deepEqual(await verifyGuardianGrant(init.headers.get('x-central-vet-guardian'), keys.publicKey, {audience,now}), subject);
+    assert.deepEqual(await verifyGuardianGrant(init.headers.get('x-central-vet-guardian'), keys.publicKey, {audience,now}), verifiedSubject);
     return Response.json({ok:true});
   };
   const opts = { signingKey:keys.privateKey, audience, forward, now };
@@ -104,6 +105,24 @@ test('tool scope and authenticated owner constrain record reads and writes', asy
   assert.deepEqual((await call('read_fixture',alice)).body.result,[{id,label:'original'}]);
   await assert.rejects(call('write_fixture',alice,{id:'../other-owner'}), /Invalid visit ID/);
   assert.deepEqual([...records.keys()],[subject.sub,'synthetic-other'].map(sub=>createHash('sha256').update(sub).digest('hex')));
+});
+
+test('Cloud Run rejects grants that expire while the tool request body is arriving', async () => {
+  let time = now();
+  let calls = 0;
+  const handler = createMcpHandler({verificationKey:keys.publicKey,audience,now:()=>time,
+    tools:[{name:'read_fixture',scope:'mcp:read',run:()=>{ calls++; return {}; }}],
+  });
+  const grant = await token();
+  async function* delayedBody() {
+    time += 60_000;
+    yield Buffer.from(JSON.stringify(rpc('tools/call',{name:'read_fixture'})));
+  }
+  const request = Object.assign(Readable.from(delayedBody()), {
+    method:'POST',headers:{'content-type':'application/json','x-central-vet-guardian':grant},
+  });
+  assert.equal((await handler(request)).status,401);
+  assert.equal(calls,0);
 });
 
 test('Cloud Run skeleton handles basic JSON-RPC and exposes no production tools', async () => {
