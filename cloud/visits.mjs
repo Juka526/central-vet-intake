@@ -4,7 +4,7 @@ import { applyReview, newRecord, receipt, reviewError } from '../lib/intake-reco
 import { emrAdapter } from '../lib/emr-adapter.mjs';
 
 const roles = ['guardian', 'reception', 'vet'];
-const idPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+export const idPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const recordPath = /^\/api\/intakes\/([0-9a-f-]{36})(?:\/(review|export|audio))?$/;
 const hash = value => createHash('sha256').update(value).digest('hex');
 const conflict = '문서 버전이 변경되었습니다. 최신 기록을 확인한 뒤 다시 시도해 주세요.';
@@ -56,7 +56,7 @@ async function schedulerPrincipal(authorization, audience, loadKeys) {
   return verified ? googleSubject(claims) : null;
 }
 
-async function jsonBody(req, limit = 256_000) {
+export async function jsonBody(req, limit = 256_000) {
   if (req.headers['content-type']?.split(';')[0] !== 'application/json') fail(415, 'JSON 요청이 필요합니다.');
   const chunks = [];
   let size = 0;
