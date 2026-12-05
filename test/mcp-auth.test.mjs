@@ -63,7 +63,10 @@ test('Worker rejects unauthenticated requests and rebuilds the upstream header a
 test('Cloud Run rejects missing or forged grants and browser identity headers', async () => {
   const rpcHandler = createMcpHandler({ verificationKey:keys.publicKey, audience, now });
   const forged = await issueGuardianGrant(other.privateKey, { identity:subject, audience, now });
-  for (const grant of [undefined, forged, 'not-a-grant']) {
+  const expired = await issueGuardianGrant(keys.privateKey, { identity:subject, audience, now:()=>now()-60_000 });
+  const wrongAudience = await issueGuardianGrant(keys.privateKey, { identity:subject,
+    audience:'https://other.synthetic.invalid/internal/mcp', now });
+  for (const grant of [undefined, forged, 'not-a-grant', expired, wrongAudience]) {
     assert.equal((await rpcHandler(cloudRequest(rpc('ping'), grant, {'x-user-id':subject.sub}))).status,401);
   }
 });
@@ -81,23 +84,26 @@ test('tool scope and authenticated owner constrain record reads and writes', asy
   };
   const tools = [
     {name:'read_fixture',scope:'mcp:read',run:(_args, visits)=>visits.list()},
-    {name:'write_fixture',scope:'mcp:write',run:({id}, visits)=>visits.transact(id,current=>({
-      value:current ?? {id}, result:{id},
+    {name:'write_fixture',scope:'mcp:write',run:({id,label}, visits)=>visits.transact(id,current=>({
+      value:{id,label}, result:{previous:current?.label ?? null},
     }))},
   ];
   const handler = createMcpHandler({verificationKey:keys.publicKey,audience,now,store,tools});
   const alice = await token({...subject,scopes:['mcp:read','mcp:write']});
   const bob = await token({...subject,sub:'synthetic-other'});
+  const bobCanWrite = await token({...subject,sub:'synthetic-other',scopes:['mcp:read','mcp:write']});
   const call = (name,grant,args={}) => handler(cloudRequest(rpc('tools/call',{name,arguments:args}),grant,
     {'x-user-id':subject.sub,'x-demo-role':'vet'}));
   const id = '11111111-2222-4333-8444-555555555555';
   assert.equal((await call('write_fixture',bob,{id})).body.error.code,-32003);
   assert.equal(records.size,0);
-  assert.deepEqual((await call('write_fixture',alice,{id})).body.result,{id});
+  assert.deepEqual((await call('write_fixture',alice,{id,label:'original'})).body.result,{previous:null});
   assert.deepEqual((await call('read_fixture',bob,{owner:subject.sub})).body.result,[]);
-  assert.deepEqual((await call('read_fixture',alice)).body.result,[{id}]);
+  assert.deepEqual((await call('write_fixture',bobCanWrite,{id,label:'separate'})).body.result,{previous:null});
+  assert.deepEqual((await call('read_fixture',bob)).body.result,[{id,label:'separate'}]);
+  assert.deepEqual((await call('read_fixture',alice)).body.result,[{id,label:'original'}]);
   await assert.rejects(call('write_fixture',alice,{id:'../other-owner'}), /Invalid visit ID/);
-  assert.deepEqual([...records.keys()],[createHash('sha256').update(subject.sub).digest('hex')]);
+  assert.deepEqual([...records.keys()],[subject.sub,'synthetic-other'].map(sub=>createHash('sha256').update(sub).digest('hex')));
 });
 
 test('Cloud Run skeleton handles basic JSON-RPC and exposes no production tools', async () => {
